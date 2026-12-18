@@ -1,0 +1,7 @@
+build/
+*.c4z
+__pycache__/
+.ruff_cache/
+.DS_Store
+# Private notes, the handoff, probe captures with real addresses: never tracked.
+local/

@@ -1,0 +1,15 @@
+c4-daikin-local: a Control4 driver for Daikin One thermostats over Daikin's Local API
+Copyright 2026 Cory Fair
+
+Licensed under the Apache License, Version 2.0; see the LICENSE file.
+
+This driver is an independent implementation. How the thermostat is controlled
+comes from Daikin's publicly published Local API reference and from
+open-source projects, each cited where it is used. No code or text of
+Daikin's, Snap One's or another project is copied into this one.
+
+Daikin, Daikin One and Daikin Fit are trademarks of Daikin Industries, Ltd.
+ecobee is a trademark of ecobee Inc. The names are used only to say which
+equipment the driver works with. Control4, Composer and DriverWorks are
+trademarks of Snap One, LLC. This project is not affiliated with, endorsed by
+or supported by Daikin, ecobee or Snap One.
