@@ -68,6 +68,7 @@ Measurements go into the world as they arrive (the owner's rule, 2026-12-18). Ea
 - **Refusing a write**: outside its limits (not clamped), or, in auto only, inside the gap, or a mode change into auto while the setpoints are inside the gap. Nothing is applied. A write that carries the mode and both setpoints is judged as a whole. The answer says "refused"; revision 1 of the engine has no event for it and sees a success that never shows (a lost write), revision 2 gets `write_refused` (design §4.7 E4).
 - **Outside auto** the gap is not enforced.
 - **A wall press in auto** that would break the gap pushes the other setpoint by whole °F. Other writers push or are refused, drawn per trial (not measured).
+- **Its own schedule** is off: the driver requires it (design D4). A schedule left on is a misconfiguration and stays in the `wide` profile.
 - **Too many requests**: 0 to 2% of polls come back as an error body and count as failed polls; a poll within a second of a write does so more often.
 
 ### 3.3 Sensors and their cloud

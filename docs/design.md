@@ -22,7 +22,7 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D1 | One driver on the Local API; no proxy stacked on another driver | decided (owner) |
 | D2 | Setpoint-offset control | decided (owner) |
 | D3 | Probe, then design review, then code (gates G0 to G5) | decided (owner) |
-| D4 | Control4 presets and schedule own Home / Away / Sleep; the Daikin schedule stays off | decided (owner) |
+| D4 | Control4 presets and schedule own Home / Away / Sleep. The thermostat's own schedule switched off is a **requirement** for using the driver, stated in the manual's setup; the driver reports when it seems to be on (§7) and never fights it | decided (owner; the requirement 2026-12-18) |
 | D5 | Four parts; the comfort engine is pure Lua with no Control4 calls | decided (owner) |
 | D6 | Celsius inside, as integers in hundredths of a degree | proposed |
 | D7 | A sensor is any Control4 temperature source; ecobee SmartSensors are only the first | decided (owner) |
@@ -134,7 +134,10 @@ Write tests the same day, with the owner in the room (documented keys only; the 
 - **`setpointDelta` is in degrees C** (P14, by two inferences, not yet by changing it at the wall): the wall kept 4 °F (2.2 °C) where 3 °F (1.7 °C) would break a gap of 2, and the limits differ by exactly 2.0: heat maximum 30.2 is cool maximum 32.2 less the delta, cool minimum 12 is heat minimum 10 plus the delta. Those two derived limits are not whole °F, so a limit is not always a grid point (§4.7 E1).
 - **"Too many requests" is real**: a read sent 20 ms after a write got HTTP 200 with `error: true` and that reason in place of the data. A 200 is not a good answer until its body is checked (P8, T24).
 
-Still open from the write tests: P4 and P10 (the thermostat's schedule or hold, the Daikin app and the stock driver after a local write), the latency of a wall change (P9; it showed within one 2 s read), and the unknown-key answer (P5), which needs the owner's go-ahead for the key (D21).
+- The thermostat's own schedule is off on this unit (read at the wall by the owner), which is the state the driver requires (D4); so P4 has no hold or schedule to disturb here.
+- Reads every 2 s for 10 minutes, with the writes above among them: 300 reads, none refused (P8, in part).
+
+Still open from the write tests: P10 (the Daikin app and the stock driver after a local write), the latency of a wall change (P9; it showed within one 2 s read), and the unknown-key answer (P5), which needs the owner's go-ahead for the key (D21).
 
 ## 3. Shape (D1, D5, D15)
 
@@ -383,7 +386,7 @@ Still to verify:
 - **A write that fails, is refused or is lost**: nothing is assumed; the next poll decides (§4.4 write_failed). Re-sends are bounded and a refusal is not repeated (§4.7 E4).
 - **Pacing** (T24): one request in flight; at least 1 s between requests and 3 s between writes; "poll now" folds into the next slot; target changes within 2 s become one write; a slow thermostat gets back-off, not retries.
 - **Another writer** (T18, T22; the Daikin app, a voice assistant, the stock driver, another local client): indistinguishable from the wall, so it is a manual change (D10), reported as "changed outside Control4". What stays enabled is the owner's call (Q9).
-- **The thermostat's own features** (T15, T16, T17, T38): detected and reported, never fought. A change of both setpoints at once, not following a driver write and near a quarter hour, is tagged "looks like the thermostat's schedule"; twice at the same time of day raises "the thermostat's schedule seems on". A jump of both setpoints to a pair seen before is tagged "thermostat Away?". The change is still adopted. The manual says to turn the schedule, Away and geofencing off at the thermostat (D4) and to use Control4's sensors in place of Daikin's remote sensors; demand response is the owner's choice. P19 records what is fitted, and a step of more than 1 °C in `spaceTemp` between polls is logged.
+- **The thermostat's own features** (T15, T16, T17, T38): detected and reported, never fought. A change of both setpoints at once, not following a driver write and near a quarter hour, is tagged "looks like the thermostat's schedule"; twice at the same time of day raises "the thermostat's schedule seems on". A jump of both setpoints to a pair seen before is tagged "thermostat Away?". The change is still adopted. The schedule off is a requirement (D4), and the manual's setup says so; it also says to turn Away and geofencing off at the thermostat and to use Control4's sensors in place of Daikin's remote sensors; demand response is the owner's choice. P19 records what is fitted, and a step of more than 1 °C in `spaceTemp` between polls is logged.
 - **A writer that fights** (T25, T10): §4.7 E8.
 - **Factory reset, or any change while offline** (T8): a change seen at the first poll after more than 10 minutes offline is reported "changed while offline". Restoring is one click ("Return the thermostat to my targets"), never automatic (D10).
 - **Settings changed at the thermostat** (T23, T26, T27): a change of `tempUnits` or `setpointDelta` is logged as its own event; the grid follows (§4.7 E2); the driver never writes `/settings` (D21).
@@ -406,7 +409,7 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 
 - **Polling** (minimize polling, state each cadence's reason): the API documents no push, so state is polled. 30 s is the cadence of the open-source integration that runs on this pairing; the extra poll after a write confirms it. P8 may slow it.
 - **No internet reliance**: discovery is mDNS on the LAN (§3.1) and control is local HTTP. Sensor readings may arrive through a vendor cloud by way of another driver; the fail-safe covers its loss. No cloud fallback for control is built unless the no-go of §1 is reached and the owner chooses it.
-- **Control4 is the source of truth** for periods (D4). The Local API exposes no schedule, so the Daikin schedule is turned off by the owner at the thermostat, and P4 decides how the driver notices it coming back.
+- **Control4 is the source of truth** for periods (D4). The Local API exposes no schedule, so the thermostat's own schedule must be off: a requirement of the driver (D4), and off on the owner's unit (§2.1). §7 says how the driver notices it coming back.
 - **No one-off tooling in the driver**: house facts come from the probe and VM tools.
 - **Security**: the API has no authentication; anything on the thermostat's network can control it. The VLAN is the owner's call, and the manual recommends a rule that lets only the controller and the owner's tools reach the thermostat's port (T40); the driver parses every answer defensively.
 
