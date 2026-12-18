@@ -219,7 +219,6 @@ The edge-case research ([`design.md`](design.md) §1.1, §11) added rules to the
 | `replay` | the scheduled event in force is sent again at every reconnect and restart | K20 | I6 (a hold survives) |
 | `stall`, `clock_jump` | ticks stop for minutes to hours; the wall clock jumps either way | K45, K46 | I3, I4, I5 |
 | `auto_targets` | Control4 sets targets closer than the delta | K28 | I1 |
-| `schedule_guard` | the thermostat's schedule is switched on at the wall during a trial; the driver switches it off again at its next check (design D27, if probe P21 finds a way) | T15 | `schedule_adopted` bounded by the check interval |
 
 Sensor draws: `resend` (the cloud repeats the last value every 180 s, also after the sensor died; S9, S20; I13), `low_noise` (a steady room that reports no change; S8; false stale count), `quantized` (whole °F or 0.5 °C sources; S7), `bad_value` (0 °C, −500.2 °F, 100 °C, alone or on every sensor after their hub restarts; S2; I12), `wrong_scale` (S3, K42), `drift_death` (S17), `flap` (S16), `register` (S27), `closed_room` (S29), `window` (S28), `feels_like` (a bias that moves with humidity; S24), `zero_weights` (S34), sensor state across restarts (S13), cloud loss for days (S12), and for occupancy `pet`, `blind`, `flap_occ` and stale occupancy (S39 to S43).
 
