@@ -22,4 +22,5 @@ is no release yet.
 ### Known limits
 
 - Nothing a controller can run yet: the repository holds the design contract and the simulation contract (#1).
+- Design: 127 edge cases over the life of the thermostat, the Control4 project and the sensors are researched, and a decision is proposed for each: what the driver does by itself, what it offers, and what it never does without a click (#11).
 - Design: the driver will find thermostats by mDNS, let the dealer pick one, and follow it when its address changes (#8).

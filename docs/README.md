@@ -54,6 +54,15 @@ here: no release has been cut and nothing has been installed.
 - [`comfortsim-model.md`](comfortsim-model.md) (contract): the simulation
   contract: its pieces, the modelled world, the trace format the Lua
   replays, the invariants, the mutations, the design study for the review.
+- Edge-case research (2026-12-18, #11): what can go wrong over the life of
+  the system, row by row, each with its sources and a proposal. The
+  decisions are in [`design.md`](design.md) section 11.
+  [`edge-cases-daikin.md`](edge-cases-daikin.md) covers the thermostat and
+  its equipment (rows T),
+  [`edge-cases-control4.md`](edge-cases-control4.md) the driver's life in a
+  Control4 project and the thermostat proxy (rows K), and
+  [`edge-cases-sensors.md`](edge-cases-sensors.md) the temperature and
+  occupancy sources (rows S).
 - [`scaffold-design.md`](scaffold-design.md) (contract): the port of the
   Hue process kit through the Xbox driver (#10): names, numbers,
   placeholders, checks, the driver skeleton, ownership.
@@ -93,6 +102,4 @@ scaffold (#10) from the Xbox driver.
 
 ## To come
 
-`probe-results.md` (the probe's tracked summary, gate G0),
-`edge-cases-daikin.md` and `edge-cases-control4.md` (the lifecycle and
-Control4 cases, before G2; [`design.md`](design.md) section 3.1).
+`probe-results.md` (the probe's tracked summary, gate G0).
