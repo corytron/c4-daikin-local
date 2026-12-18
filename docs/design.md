@@ -141,6 +141,8 @@ Write tests the same day, with the owner in the room (documented keys only; the 
 
 - **An unknown key is refused**: `scheduleEnabled=true`, sent with the owner's go-ahead to `/control` and to `/settings`, got HTTP 200 with `error: true` and "Invalid request parameters", and nothing changed. A JSON body is not read at all ("Request body cannot be empty"): only form-encoded bodies are (P5, P21).
 - **Inventory (P19), from the owner**: the system has auxiliary (backup) heat, which matches `availableModes` listing emergency heat. So the upward step cap of §4.7 E5 applies to this house. Its differential is not read yet.
+- **`state` 4 with `fanState` 1 is the fan running alone.** With `fan` 2 (circulate) it ran at the top of two hours in a row for about 8 minutes, with the mode and the setpoints unchanged. It is not a call for heat or cool and not a fault (T36).
+- **The installer settings** (for the rest of P19: the auxiliary heat differential, lockouts) are behind "dealer edit", which shows its own code behind the information icon and then opens the installer set-up menu, not a settings list (Daikin's One Touch training module). It is left by "complete set-up". The owner went in and out once; every value the API reports was the same afterwards. Read only in there, and say so before asking.
 
 Still open from the write tests: P10 (the Daikin app and the stock driver after a local write), and the latency of a wall change (P9; it showed within one 2 s read).
 
