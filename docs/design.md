@@ -30,7 +30,7 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D9 | Safeguards: clamp, smoothing, deadband, write pacing, stale sensors, fail-safe | decided (owner); values proposed, set by the study (§8) and the probe |
 | D10 | A change at the wall is a person's change: applied to the target, held, never overwritten silently | decided (owner) |
 | D11 | Polling: 30 s, once more 3 s after a write | proposed; probe P8 |
-| D12 | Default port, units, setpoint resolution, write confirmation | open: probe P1 to P5 |
+| D12 | Default port, units, setpoint resolution, write confirmation | port 80 and Celsius measured (§2.1); the rest open: probe P3 to P5 |
 | D13 | Simulation is GPU-first and comes before the Lua | decided (owner, 2026-12-18) |
 | D14 | Persisted state, and what a restart does | proposed |
 | D15 | The Daikin client is swappable | decided (owner) |
@@ -41,12 +41,13 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D20 | The stock cloud driver stays installed as the fallback until cut-over | decided (owner) |
 | D21 | Nothing but the documented keys is written to the thermostat without the owner approving that key | decided (owner) |
 | D22 | Driver name and brand | open: Q10 |
+| D23 | The driver finds thermostats by mDNS, the dealer picks one, and the driver follows it by MAC when its address changes | decided (owner, 2026-12-18) |
 
 ## 1. Gates (D3)
 
 | Gate | Ends with | State |
 |---|---|---|
-| G0 Probe | every question of §2 answered in `docs/probe-results.md`; one ecobee sensor added in Composer and what it exposes recorded; go or no-go agreed | not started: needs the owner at the thermostat |
+| G0 Probe | every question of §2 answered in `docs/probe-results.md`; one ecobee sensor added in Composer and what it exposes recorded; go or no-go agreed | reads done (§2.1); the write tests need the owner at the thermostat |
 | G1 Design review | this contract with no **probe** lines left; owner approves | not started |
 | G2 v0.1 | parity with the stock cloud driver over the Local API, no averaging | |
 | G3 v0.2 | averaging and offset | |
@@ -79,6 +80,15 @@ Rules (D21): enumeration is GET-only; never request a path that reads like an ac
 | P10 | Do local writes show in the Daikin app and the stock driver, and the reverse? | coexistence, Q9 |
 | P11 | What does `state` 0 mean? Does anything answer on UDP 10444? | state map |
 | P12 | Does moving one setpoint move the other (the thermostat keeping `setpointDelta`), in auto and outside it? | §4 detection |
+| P13 | Does the thermostat answer a direct mDNS question, and how often does it announce unasked? What does the TXT record show after a rename or with the Local API switched off? | §3.1 DF1, DF4 |
+
+### 2.1 Measured so far (2026-12-18, reads only, firmware 4.1.6; #2)
+
+- The Local API was already on. The thermostat announces `<name>._http._tcp.local` on mDNS: host `daikinone-thermostat-<last three MAC bytes>.local`, **port 80**, TXT `model=ONETOUCH`, `brand=DK`, `type=residential`, `mac=<MAC>`, `api_ver=1`, `firmware=4.1.6`. (P1: port 80. Q1: yes.)
+- The MAC's vendor prefix is the Wi-Fi module maker's, not Daikin's: a scan by vendor prefix does not find it.
+- `GET /` and `GET /query/info` answer JSON in 15 to 90 ms. `/query/info` carries exactly the documented keys. `GET /` has no MAC and no name; `/query/info` has the name and no MAC.
+- With `tempUnits` 0 (Fahrenheit display) every value is Celsius (P2, for reads). Setpoints read as whole °F reported in tenths of a degree C (72 °F reads 22.2, 68 °F reads 20): the grid is probably whole °F, and `tol` must cover the rounding to 0.1 °C (P3, read side; the write side is untested).
+- `availableModes` is 0 to 4; `setpointDelta` reads 2.
 
 ## 3. Shape (D1, D5, D15)
 
@@ -96,6 +106,23 @@ The engine and the sensor manager take the clock and their inputs as arguments, 
 ### Local API as documented (Daikin's reference page, read 2026-12-18; unverified on hardware)
 
 Plain HTTP, no authentication, mDNS `_http._tcp.local.` with TXT keys `model`, `brand`, `type`, `mac`, `api_ver`, `firmware`; off by default; One+, One Touch and Amana thermostats. `GET /` identity; `GET /query/info` status and settings; `POST /control` form-encoded `mode`, `fan`, `heatSetpoint`, `coolSetpoint` (keys left out keep their values); `POST /settings` `tempUnits`, `setpointDelta`. Fields of `/query/info`: `name`, `mode` (0 off, 1 heat, 2 cool, 3 auto, 4 emergency heat; 5 fan and 6 dry only on VRV and split equipment), `availableModes`, `state` (1 cool, 2 overcool for dehumidification, 3 heat, 4 fan, 5 idle, 6 waiting to cool, 7 waiting to heat, 8 aux), `fan`, `fanState`, `tempUnits`, `spaceTemp`, `heatSetpoint`, `coolSetpoint`, the four setpoint limits, `setpointDelta`, `spaceHum`. In auto, `coolSetpoint` must be at least `setpointDelta` above `heatSetpoint`. No push is documented: poll only. Not exposed: schedule, away, hold, outdoor readings, individual remote sensors.
+
+### 3.1 Finding and following the thermostat (D23)
+
+The owner's rule (2026-12-18): the driver finds the thermostats on the network by mDNS, the dealer selects one, and an address change never needs a manual step. The Modern Forms fan driver already does this for its fans on the same controller (its `auto-discovery-design.md` AD1 to AD10 and `address-follow-design.md` F1 to F9, hardened by its security review); this driver takes those decisions and that mechanism (a multicast network binding to 224.0.0.251:5353, measured there) with the differences below. No subnet scan, no vendor-prefix scan, no internet.
+
+| # | Decision |
+|---|---|
+| DF1 | **Found Thermostats** is a list property the driver keeps current by itself: an mDNS question for `_http._tcp.local` at load and on a slow schedule, keeping only answers whose TXT has `brand`, `model`, `api_ver` and `mac` in Daikin's form. A row shows the name, model and address. |
+| DF2 | **A pick pins that thermostat** by the MAC in its TXT record. Before pinning, the driver reads `GET /` at the answer's address and port and requires the same `model` and `api_ver` as the TXT. The pin stores MAC, address and port. |
+| DF3 | **Identity is the MAC.** The name is shown and never used as identity (the owner can rename a thermostat). The API itself offers no MAC, so the TXT record is the only source; DF5 bounds what a forged record can do. |
+| DF4 | **Follow**: after three failed polls the thermostat is reported offline (§7) and the driver listens and asks on mDNS for the pinned MAC. An answer with that MAC at another address, confirmed by `GET /` as in DF2, moves the address; the next poll is a read (I4). The thermostat announces at start and every 2 to 3 minutes by Daikin's page, so a move is followed within minutes without a scan. |
+| DF5 | **Bounds** (the fan driver's hardening): a followed address stays inside the /24 of the address where the pinned thermostat last answered; per-window budgets on datagrams, records and bytes; device-supplied text is cleaned and cut before it reaches a property; the pinned MAC cannot be crowded out of a window. A thermostat that moves to another subnet is not followed. |
+| DF6 | **A typed address always wins** and is never restricted: the Address property stays, for networks where multicast does not reach the controller. An empty address on a pinned device stops both polling and following. |
+| DF7 | **Several thermostats**: one driver instance each. Every instance lists all it hears; two instances pinned to the same thermostat are not detected (it would need an undocumented read of a sibling's property) and the manual says so. |
+| DF8 | Events and status: "address changed" is logged and shown in a status property; no Composer step is needed. |
+
+To do before the code (G2): one read-only pass over this driver's own lifecycle cases (thermostat replaced, renamed, factory reset, Local API switched off, two thermostats swapping addresses, firmware update changing the TXT) into `docs/edge-cases-daikin.md`, deciding per case automatic, offered or forbidden without a click, as the shared rules ask. Whether the thermostat answers a direct mDNS question or only announces is a probe item (P13).
 
 ## 4. Comfort engine: exact semantics (D2, D6, D9, D10, D14)
 
@@ -197,7 +224,7 @@ From the handoff; the proxy facts are the handoff's reading of the DriverWorks t
 | HVAC mode, state, humidity | `mode`, `state` mapped, `spaceHum` |
 | Preset and hold | the active preset; a manual override shows as a hold |
 
-- Properties: connection (address, port, poll interval), sensor slots, control (§4.2 plus stale timeout and occupancy behaviour), read-only status (model, firmware, online, thermostat reading, average, offset, device setpoints, last write, fresh sensor count, each slot's value and age), debug.
+- Properties: connection (Found Thermostats, address, port, poll interval; §3.1), sensor slots, control (§4.2 plus stale timeout and occupancy behaviour), read-only status (model, firmware, online, thermostat reading, average, offset, device setpoints, last write, fresh sensor count, each slot's value and age), debug.
 - Variables: `AVERAGE_TEMPERATURE`, `THERMOSTAT_TEMPERATURE`, `CURRENT_OFFSET`, `DEVICE_HEAT_SETPOINT`, `DEVICE_COOL_SETPOINT`, `FRESH_SENSOR_COUNT`, `MANUAL_OVERRIDE`.
 - Events: manual override started and cleared; sensor went stale and recovered; no fresh sensors; offset reached its clamp; thermostat offline and online.
 - Commands: averaging on or off; clear the manual override; include or exclude a sensor; poll now.
@@ -233,7 +260,7 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 ## 9. Shared rules, as they apply here
 
 - **Polling** (minimize polling, state each cadence's reason): the API documents no push, so state is polled. 30 s is the cadence of the open-source integration that runs on this pairing; the extra poll after a write confirms it. P8 may slow it.
-- **No internet reliance**: control is local HTTP. Sensor readings may arrive through a vendor cloud by way of another driver; the fail-safe covers its loss. No cloud fallback for control is built unless the no-go of §1 is reached and the owner chooses it.
+- **No internet reliance**: discovery is mDNS on the LAN (§3.1) and control is local HTTP. Sensor readings may arrive through a vendor cloud by way of another driver; the fail-safe covers its loss. No cloud fallback for control is built unless the no-go of §1 is reached and the owner chooses it.
 - **Control4 is the source of truth** for periods (D4). The Local API exposes no schedule, so the Daikin schedule is turned off by the owner at the thermostat, and P4 decides how the driver notices it coming back.
 - **No one-off tooling in the driver**: house facts come from the probe and VM tools.
 - **Security**: the API has no authentication; anything on the thermostat's network can control it. The VLAN is the owner's call; the driver parses every answer defensively.
@@ -242,7 +269,6 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 
 | # | Question | Needed before |
 |---|---|---|
-| Q1 | Does this One Touch show the Local API setting once its firmware is current? | G0 |
 | Q3 | What does the ecobee Remote Sensor driver expose (K5)? | G1 |
 | Q4 | Do the sensors reach the downstairs ecobee from the upstairs rooms? | G3 |
 | Q5 | Does motion upstairs disturb the downstairs ecobee's Smart Home/Away? | G3 |
@@ -252,6 +278,6 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 | Q9 | What else may write to the thermostat (Daikin app, away, geofencing, voice, the stock driver)? | G3 |
 | Q10 | The driver's name in Composer, and whether it gets a brand of its own | G2 |
 
-(Q2 of the handoff is the probe, §2.)
+(Q1 of the handoff is answered in §2.1: the Local API is on. Q2 is the probe, §2.)
 
 Backlog, not scheduled: outdoor temperature and humidity from another source; Aqara and other sensor sources; an extras page in Navigator. A dedicated attic mini-split is under consideration, so sensor participation must stay easy to change.

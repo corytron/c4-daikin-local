@@ -16,7 +16,7 @@ The stock cloud driver controls the thermostat, as before. It stays until cut-ov
 
 | Gate | State |
 |---|---|
-| G0 Probe | **waiting for the owner** (#2): firmware update, Local API switched on at the thermostat, a DHCP reservation, and the probe script file |
+| G0 Probe | **reads done** (#2): the thermostat was found by mDNS with its Local API already on, port 80, firmware 4.1.6. **Waiting for the owner** for the write tests at the thermostat |
 | G1 Design review | after G0; the simulation's study (#3) is its other input |
 | G2 to G5 | not started |
 
@@ -26,4 +26,5 @@ The stock cloud driver controls the thermostat, as before. It stays until cut-ov
 - #3 Build comfortsim and run the invariants and the study.
 - #4 What the ecobee Remote Sensor driver exposes in Composer (K5, Q3).
 - #5 Questions for the owner (Q8 to Q10).
-- #6 Fetch the thermostat proxy protocol document and settle K1 to K4.
+- #6 Settle K1 to K4 from the thermostat proxy protocol document (now in the reference tree).
+- #8 Find the thermostat by mDNS, select it, follow its address (design §3.1).
