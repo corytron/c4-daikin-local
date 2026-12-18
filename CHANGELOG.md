@@ -1,9 +1,25 @@
 # Changelog
 
-Every release of the driver, newest first, written for owners and dealers.
-Dev builds are not listed.
+Every release of the Daikin One Local Thermostat driver for Control4
+(`daikin_local.c4z`), newest first, with what changed since the release
+before it, written for the people who install and use it. A version X.Y is
+the GitHub release tagged `vX.Y` and has its own name, which every build of
+it keeps; the release notes say what the name means. A version can be
+published as several builds: the build number is the commit count of the
+released commit and the Driver Version that Composer shows for the device,
+and a newer build of a version replaces the files of its release. Unreleased
+collects what the next release changes. Prereleases for testers
+(X.Y-beta.N), development builds and builds installed only for tests are not
+listed; what a prerelease brought is in the release that follows it. There
+is no release yet.
 
 ## Unreleased
+
+### Added
+
+- A driver skeleton, **Daikin One Local Thermostat (community)**: it loads in Composer and shows its version and its Documentation tab, and does nothing else yet. The repository is run as the author's other Control4 drivers are: CI, the Release workflow, signed packages and issue forms (#10).
+
+### Known limits
 
 - Nothing a controller can run yet: the repository holds the design contract and the simulation contract (#1).
 - Design: the driver will find thermostats by mDNS, let the dealer pick one, and follow it when its address changes (#8).

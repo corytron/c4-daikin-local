@@ -1,0 +1,47 @@
+<devicedata>
+	<copyright>Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0 (see LICENSE). Not affiliated with, endorsed by or sponsored by Daikin or Snap One. Daikin and Daikin One are trademarks of Daikin Industries, Ltd.</copyright>
+	<creator>corytron (community)</creator>
+	<manufacturer>Daikin</manufacturer>
+	<name>Daikin One Local Thermostat (community)</name>
+	<model>Daikin One (Local API)</model>
+	<created>12/18/2026 12:00 PM</created>
+	<modified>12/18/2026 12:00 PM</modified>
+	<version>1</version>
+	<control>lua_gen</control>
+	<controlmethod>ip</controlmethod>
+	<driver>DriverWorks</driver>
+	<minimum_os_version>3.3.0</minimum_os_version>
+	<!-- A skeleton (docs/scaffold-design.md section 5): no proxy, no connections and no
+	     capabilities until the design review (docs/design.md, gate G1). The thermostat
+	     proxy is added at gate G2; that change needs a controller reboot. -->
+	<config>
+		<script file="driver.lua" encryption="0"/>
+		<documentation file="www/documentation.html"/>
+		<properties>
+			<property>
+				<name>Driver Version</name>
+				<type>STRING</type>
+				<readonly>true</readonly>
+				<default></default>
+			</property>
+			<property>
+				<name>Debug Mode</name>
+				<type>LIST</type>
+				<items>
+					<item>Off</item>
+					<item>On</item>
+				</items>
+				<default>Off</default>
+			</property>
+			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
+				 builds (docs/dev-loop.md); development builds keep it. -->
+			<property>
+				<name>Dev Server</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+			</property>
+			<!-- DEV-ONLY END -->
+		</properties>
+	</config>
+</devicedata>

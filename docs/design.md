@@ -37,26 +37,47 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D16 | Occupancy: a weight, never a trigger; two behaviours chosen per preset | decided (owner) |
 | D17 | Sensor input: binding and variable watch, chosen per slot | decided (owner); open: Q3 |
 | D18 | Minimum OS and Composer targets: as the Hue driver (OS 3.x and 4.x) | assumed (owner to confirm, Q8) |
-| D19 | Repository `c4-daikin-local`, private until the owner says otherwise | assumed (Q8) |
+| D19 | Repository `c4-daikin-local`, public, run the way the Hue driver's is ([`scaffold-design.md`](scaffold-design.md)) | decided (owner, 2026-12-18) |
 | D20 | The stock cloud driver stays installed as the fallback until cut-over | decided (owner) |
 | D21 | Nothing but the documented keys is written to the thermostat without the owner approving that key | decided (owner) |
 | D22 | Driver name and brand | open: Q10 |
 | D23 | The driver finds thermostats by mDNS, the dealer picks one, and the driver follows it by MAC when its address changes | decided (owner, 2026-12-18) |
+| D24 | Edge cases before code: the lifecycle research of §1.1 is written, and each case decided, before the code it bears on | decided (owner, 2026-12-18) |
 
 ## 1. Gates (D3)
 
 | Gate | Ends with | State |
 |---|---|---|
 | G0 Probe | every question of §2 answered in `docs/probe-results.md`; one ecobee sensor added in Composer and what it exposes recorded; go or no-go agreed | reads done (§2.1); the write tests need the owner at the thermostat |
-| G1 Design review | this contract with no **probe** lines left; owner approves | not started |
+| G1 Design review | this contract with no **probe** lines left; the edge-case documents of §1.1 written and their decisions in this contract; owner approves | not started |
 | G2 v0.1 | parity with the stock cloud driver over the Local API, no averaging | |
 | G3 v0.2 | averaging and offset | |
 | G4 v0.3 | periods and occupancy | |
 | G5 Cut-over | the stock driver removed | |
 
-What runs before G1: the repository, this contract, and the simulation of §8. The simulation needs no thermostat, and its study is input to the design review. No `src/` before G1.
+What runs before G1: the repository and its kit, this contract, and the simulation of §8. The simulation needs no thermostat, and its study is input to the design review. Before G1 `src/` holds only the skeleton of [`scaffold-design.md`](scaffold-design.md) §5: a driver that loads and does nothing. No engine, sensor, client or proxy code before G1.
 
 **No-go** (handoff): if the One Touch does not serve `/query/info` or does not accept setpoint writes reliably, stop and bring the owner two fallbacks: a proxy on the stock driver, or Daikin's cloud API. D15 keeps the engine usable on either.
+
+### 1.1 Edge cases before code (D24)
+
+This driver acts on its own for the life of the system: it moves setpoints, follows an address, changes periods. The owner's rule from the Hue driver applies: before designing anything that acts by itself, enumerate the lifecycle corner cases on every side and decide each one, and write the findings into `docs/` before any code. Automation that makes a later manual fix harder is wrong.
+
+Three read-only research documents, one pass each, every claim citing its source (Daikin's Local API page, an open-source integration's code, the DriverWorks reference tree by file, a probe result, or "assumed" in so many words):
+
+| Document | Rows | Covers |
+|---|---|---|
+| `edge-cases-daikin.md` | T1… | The thermostat and its equipment over their life: replaced, renamed, factory reset, firmware update (the API or the mDNS record changing), Local API switched off, Wi-Fi loss, reboot, power cut, address change, two thermostats swapping addresses. Its own behaviours: schedule and hold coming back, away and geofencing, the app and voice assistants as other writers, display units changed at the wall, `setpointDelta` or the limits changed, setpoints at a limit, emergency heat, auxiliary heat, dehumidification overcool, waiting states, defrost, an equipment fault, a locked screen, daylight-saving and clock changes. Coexistence with the stock cloud driver until cut-over. |
+| `edge-cases-control4.md` | K1… (continuing §6's K-items) | The driver's life in a project: added, updated in place, removed, a `<capabilities>` change, Director restart, controller reboot, power cut, project restored from a backup, a second instance, OS 3.x against 4.x. The proxy: presets created, renamed and deleted, schedule events and who runs them, hold, a scale change in Navigator, extras, Siri through the bridges. Persisted state lost or stale. Bindings and watched variables whose device is deleted, replaced or renamed. Timers across a long stall. |
+| `edge-cases-sensors.md` | S1… | The sensor sources over their life: a sensor's battery dying, a sensor moved to another room or removed, its vendor cloud out or slow, a reading in the wrong scale, an implausible or stuck reading, direct sun, a duplicate source in two slots, occupancy that never clears or never sets, every sensor gone, a room leaving the zone (the attic), a sensor source driver updated or replaced. |
+
+For every row the document says what happens today (nothing is built: what the contract implies), and proposes one of **automatic**, **offered** (a property, an action or an event the dealer acts on) or **forbidden without a click**. The default is to offer, not to act. The coordinator then:
+
+- writes each decision into this contract (the section it bears on cites the row);
+- gives every feature contract an "Edge cases" section naming its rows;
+- turns each row that involves timing or a race into a scenario family or a mutation of the simulation ([`comfortsim-model.md`](comfortsim-model.md) §3, §6), or says in the row why it cannot be simulated.
+
+When: the three documents before G1, as inputs to the design review beside the probe results and the study. Discovery's rows (§3.1) before the discovery module at G2. A new feature after that starts with its rows.
 
 The acceptance criteria of G2 to G5 are the handoff's ("Milestones and acceptance criteria"); they become issue checklists when each gate opens.
 
@@ -122,7 +143,7 @@ The owner's rule (2026-12-18): the driver finds the thermostats on the network b
 | DF7 | **Several thermostats**: one driver instance each. Every instance lists all it hears; two instances pinned to the same thermostat are not detected (it would need an undocumented read of a sibling's property) and the manual says so. |
 | DF8 | Events and status: "address changed" is logged and shown in a status property; no Composer step is needed. |
 
-To do before the code (G2): one read-only pass over this driver's own lifecycle cases (thermostat replaced, renamed, factory reset, Local API switched off, two thermostats swapping addresses, firmware update changing the TXT) into `docs/edge-cases-daikin.md`, deciding per case automatic, offered or forbidden without a click, as the shared rules ask. Whether the thermostat answers a direct mDNS question or only announces is a probe item (P13).
+Its lifecycle cases (thermostat replaced, renamed, factory reset, Local API switched off, two thermostats swapping addresses, a firmware update changing the TXT record) are rows of `docs/edge-cases-daikin.md` (§1.1), decided before the discovery module is written. Whether the thermostat answers a direct mDNS question or only announces is a probe item (P13).
 
 ## 4. Comfort engine: exact semantics (D2, D6, D9, D10, D14)
 
@@ -215,7 +236,7 @@ The wall display shows the shifted setpoint and the thermostat's own reading, so
 
 ## 6. Control4 surface (D8)
 
-From the handoff; the proxy facts are the handoff's reading of the DriverWorks thermostat proxy guide and are **unverified here**: the local reference tree (`~/c4-tools/reference/`) has no thermostat proxy protocol document yet (K1).
+From the handoff. The proxy facts are the handoff's reading of the DriverWorks thermostat proxy guide and are **unverified here** until `edge-cases-control4.md` (§1.1) settles K1 to K4 from the proxy protocol document, which is now in the local reference tree (`~/c4-tools/reference/docs-driverworks-proxyprotocol-tstat`).
 
 | Navigator item | Source |
 |---|---|
@@ -234,7 +255,7 @@ To verify before the driver XML (K-items):
 
 | # | Check |
 |---|---|
-| K1 | Fetch the thermostat proxy protocol document into the reference tree; confirm the proxy name and each capability below against it. |
+| K1 | Confirm the proxy name and each capability below against the thermostat proxy protocol document. |
 | K2 | `can_preset`, `preset_fields`, `can_preset_schedule`, `SET_EVENTS`; can a preset field carry a sensor selection? |
 | K3 | Does the Director or the driver execute scheduled preset events? (needed before G4) |
 | K4 | `has_connection_status`, `has_humidity`, `setpoint_*` limits and resolution with `DYNAMIC_CAPABILITIES_CHANGED`, `ALLOWED_HVAC_MODES_CHANGED`, `has_extras`, `has_remote_sensor` |
@@ -274,7 +295,7 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 | Q5 | Does motion upstairs disturb the downstairs ecobee's Smart Home/Away? | G3 |
 | Q6 | Does offset control behave on the inverter system (hunting; a clamp too small when the attic runs hot)? | G4; the study of §8 gives a first answer, the v0.2 logs the real one |
 | Q7 | Can a preset carry a sensor set (K2, K3)? | G4 |
-| Q8 | Repository name and visibility; Composer and OS targets | G1 |
+| Q8 | Composer and OS targets (assumed: those of the Hue driver) | G1 |
 | Q9 | What else may write to the thermostat (Daikin app, away, geofencing, voice, the stock driver)? | G3 |
 | Q10 | The driver's name in Composer, and whether it gets a brand of its own | G2 |
 

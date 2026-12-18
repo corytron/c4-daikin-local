@@ -1,4 +1,5 @@
-c4-daikin-local: a Control4 driver for Daikin One thermostats over Daikin's Local API
+c4-daikin-local: Daikin One Local Thermostat (community), a Control4 driver
+for Daikin One thermostats over Daikin's Local API
 Copyright 2026 Cory Fair
 
 Licensed under the Apache License, Version 2.0; see the LICENSE file.
@@ -7,6 +8,11 @@ This driver is an independent implementation. How the thermostat is controlled
 comes from Daikin's publicly published Local API reference and from
 open-source projects, each cited where it is used. No code or text of
 Daikin's, Snap One's or another project is copied into this one.
+
+The comfort engine is developed against a Monte Carlo simulation of the
+thermostat, the house, its sensors and the people in it
+(docs/comfortsim-model.md). The simulation is the author's own and runs only
+on the development machine; nothing of it is shipped in the driver.
 
 Daikin, Daikin One and Daikin Fit are trademarks of Daikin Industries, Ltd.
 ecobee is a trademark of ecobee Inc. The names are used only to say which

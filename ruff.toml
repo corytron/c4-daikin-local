@@ -1,5 +1,9 @@
+# Python lint for tools/ (docs/cicd-gitops-design.md). Run: ruff check tools; ruff format --check tools
+# Ported from corytron/c4-xbox-driver@d9dbb44 ruff.toml, without its Python 3.9
+# targets and its isort exception for the SmartGlass reference library, which
+# this project does not use (docs/scaffold-design.md).
 line-length = 120
-target-version = "py311"
+target-version = "py312"
 
 [lint]
-select = ["E", "F", "W", "B"]
+select = ["E", "F", "W", "I", "B"]

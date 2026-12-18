@@ -1,2 +1,3 @@
 # Every file: the maintainer reviews everything.
+# Ported from corytron/c4-xbox-driver@d9dbb44 .github/CODEOWNERS.
 * @corytron
