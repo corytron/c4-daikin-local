@@ -156,7 +156,28 @@ Each table goes into `results/comfortsim.md` and its conclusion into §8 here. T
 
 ## 8. Findings
 
-None yet.
+### 8.1 The core, revision 1 (2026-12-18, #3)
+
+Built: the reference model, the GPU port, the judge, the 15 mutations and the tests (`results/comfortsim.md` in the toolkit has the tables and trimmed traces). Not built yet: the thermostat's `state`, the outcomes of §7, `--study`, `--bench`, and the trace fixture. Simplified against §3: no hour bias in occupancy, limits drawn in 100 cC steps and not on the device grid, triangular noise, at most four writes in flight, a restart loses the sensor readings.
+
+- **Parity**: the port and the reference agree event for event and counter for counter (160 trials of 24 h with every mutation mixed in, 464,832 events).
+- **Mutations**: 15 of 15 trip the invariant they name.
+- **Speed**: 150,000 trials of 24 h in 107 s on the GPU in one turn.
+- **The clean engine is not clean.** In a quiet world (no write lag, failed writes, thermostat schedule, Control4 changes, restarts, tight presets or whole-°F grid) revision 1 breaks none of I1 to I10. In the full world only I4 holds everywhere. Each family of breaks was traced to a rule of design §4 with a minimal trial; they are the contract's, not the models'. This is what the simulation is for.
+
+| # | Finding | Breaks | Proposed in design §4.7 |
+|---|---|---|---|
+| F1 | `send` keeps the delta only in auto. A thermostat that keeps it in every mode pushes the other setpoint (a manual change nobody made) or refuses the write (lost and re-sent without end: 8.5 M re-sends in the clean run) when the targets are closer than the delta | I7, I9, I2, I5, I8 | E13; probe P12 outside auto |
+| F2 | A send while a write is pending replaces `prev` with unconfirmed values, so a poll that still shows the values before both reads as a manual change. Any write lag of 10 s or more with a Control4 action inside it does this | I7 | E14 |
+| F3 | A write that lands after it was judged lost, when the re-send carried other values, reads as a manual change | I7 | E14; `G` above the worst lag of P9 |
+| F4 | A restart forgets `last_offset_write`, and the sensor readings: the first poll has no average, the fail-safe writes the offset away at once, and it comes back one report later | I3, two needless writes | E15 |
+| F5 | Rounding after the clamp leaves a limit that is not a grid point (all on the whole-°F grid) | I1 | E1 (found by the research too, row T28) |
+| F6 | A wall press and then a Control4 change, both while offline: at reconnect the press is added on top of the later Control4 targets | I6, I9 | E16 |
+| F7 | A wall press while a driver write is in flight: the write lands over it and reads as a second manual change | I7 | E14 |
+
+Literal readings taken where §4 is open, which the Lua must match (the toolkit's results file, finding 8): step 2 classifies both setpoints before acting, and a lost judgment in a poll defers a manual change on the other setpoint to the next poll; "synced" and "online" are one flag; before the first poll the mode counts as not off, limits are unknown and the delta is 0; samples at exactly `now - W` are kept; a write carries only the setpoints that changed. These move into design §4 with revision 2 (#15).
+
+The thermostat's own schedule, on in a fifth of the trials, is simply another writer: every schedule point becomes a manual change and fights Control4's presets. No rule is needed beyond D4 (it stays off) and the detection of design §7.
 
 ## 9. Revision 2 (queued: design §4.7, #15)
 
