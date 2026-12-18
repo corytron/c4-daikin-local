@@ -143,6 +143,7 @@ Write tests the same day, with the owner in the room (documented keys only; the 
 - **Inventory (P19), from the owner**: the system has auxiliary (backup) heat, which matches `availableModes` listing emergency heat. So the upward step cap of §4.7 E5 applies to this house. Its differential is not read yet.
 - **`state` 4 with `fanState` 1 is the fan running alone.** With `fan` 2 (circulate) it ran at the top of two hours in a row for about 8 minutes, with the mode and the setpoints unchanged. It is not a call for heat or cool and not a fault (T36).
 - **The installer settings** (for the rest of P19: the auxiliary heat differential, lockouts) are behind "dealer edit", which shows its own code behind the information icon and then opens the installer set-up menu, not a settings list (Daikin's One Touch training module). It is left by "complete set-up". The owner went in and out once; every value the API reports was the same afterwards. Read only in there, and say so before asking.
+- **A two-hour read-only watch at 30 s** (240 reads): every one answered, in 12 to 157 ms (median 30, 95th percentile 98). `spaceTemp` moves in steps of 0.1 °C only, and two changes were never closer than 60 s (median 120 s), so the reading is in tenths and refreshed about once a minute. The 30 s poll of D11 is tolerated (P7, P8).
 
 Still open from the write tests: P10 (the Daikin app and the stock driver after a local write), and the latency of a wall change (P9; it showed within one 2 s read).
 

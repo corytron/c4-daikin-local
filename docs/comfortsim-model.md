@@ -70,6 +70,7 @@ Measurements go into the world as they arrive (the owner's rule, 2026-12-18). Ea
 - **A wall press in auto** that would break the gap pushes the other setpoint by whole °F. Other writers push or are refused, drawn per trial (not measured).
 - **Its own schedule** is off: the driver requires it (design D4). A schedule left on is a misconfiguration and stays in the `wide` profile.
 - **Auxiliary heat** is fitted (the owner, design §2.1): every `measured` trial in heat or emergency heat has the `aux_stage` world of §9.1 once revision 2 is built; its differential is drawn (2 to 4 °F) until it is read at the wall.
+- **`spaceTemp`** is quantized to 10 cC and refreshed every 60 s (measured over two hours: steps of 0.1 °C, never two changes within a minute). Built into the models with revision 2 (#15).
 - **Too many requests**: 0 to 2% of polls come back as an error body and count as failed polls; a poll within a second of a write does so more often.
 
 ### 3.3 Sensors and their cloud
