@@ -245,7 +245,7 @@ The wall display shows the shifted setpoint and the thermostat's own reading, so
 
 ### 4.7 Revision 2: rules from the edge-case research (D25; proposed)
 
-Each rule names its rows. Values are starting values for the study. Until #15 lands they bind nothing; they are what the owner is asked to approve at G1.
+Each rule names its rows. Values are starting values for the study. Until #15 lands they bind nothing; they are what the owner is asked to approve at G1. The "Rows" column names edge-case rows (§11) or findings of the simulation (F1 to F7, [`comfortsim-model.md`](comfortsim-model.md) §8.1).
 
 | # | Rule | Rows |
 |---|---|---|
@@ -261,6 +261,12 @@ Each rule names its rows. Values are starting values for the study. Until #15 la
 | E10 | **The targets keep the delta.** In auto the glue keeps `user_cool - user_heat >= delta` on the grid by pushing the other target, and tells Control4 both. A change in the poll that shows a switch into auto, equal to the thermostat's own delta push, is adopted and labelled "moved by the thermostat for auto". | K28, T37 |
 | E11 | **A replayed event is not a target.** A scheduled event that the proxy sends again on connect (§6.2) reaches `user_target` only when that occurrence was not applied before; a replay never clears a hold. | K20, K21 |
 | E12 | **Removal and return.** When the driver is removed from the project while online and not off, it sends one write of the targets' grid points (`applied = 0`), best effort (controller check C4). The same write is an action, "Return the thermostat to my targets", for cut-over, a factory reset and a controller being retired. | K12, T8 |
+| E13 | **The delta holds in every mode** (simulation finding F1). `send` keeps `want_cool - want_heat >= delta` whatever the mode, and E10's rule for the targets applies in every mode too, unless probe P12 shows the thermostat enforces the delta only in auto. | F1 |
+| E14 | **Values in flight are the driver's own** (F2, F3, F7). While a write is pending, `prev` stays the last confirmed values, and every value sent and not yet confirmed is kept in a short chain. A poll that shows a chain value, or `prev`, is never a manual change; a chain entry leaves when it is confirmed or when a later one is. A write judged lost stays in the chain for one more `G`. | F2, F3, F7 |
+| E15 | **A restart keeps its pacing and its sensors** (F4). `start` sets `last_offset_write = now`. Sensor readings persist with their ages (§5.1 SG13), so the first poll after a restart has an average when the readings are still fresh, and the fail-safe does not write the offset away and back. | F4 |
+| E16 | **Control4 wins over a difference found at reconnect** (F6). When `user_target` ran while the engine was not synced, the first poll after it takes the device's setpoints as `written` without adding the difference to the targets, reports "changed while offline", and sends the Control4 targets. The order of a wall press and a Control4 change made while offline cannot be known from a poll; the Control4 change is the one that names absolute targets. | F6 |
+
+E13 to E16 come from the simulation core's first clean run ([`comfortsim-model.md`](comfortsim-model.md) §8.1): revision 1 holds in a quiet world and breaks I7, I3 and I6 under write lag, restarts and tight targets.
 
 Invariants revision 2 adds, and what I7 gains:
 
