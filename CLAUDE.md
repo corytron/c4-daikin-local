@@ -5,6 +5,8 @@ Control4 DriverWorks driver for the **Daikin One Touch** thermostat over Daikin'
 
 ## Rules specific to this repo
 - **Spec first.** `docs/design.md` is the contract (decision index first). Every change cites its section or decision; a departure updates the contract in the same PR. The starting brief is `local/handoff-2026-12-18.pdf` (private; the contract restates it).
+- **Measurements feed the simulation as they arrive** (Cory, 2026-12-18): a probe result or a controller check goes into design §2.1 and the world of `docs/comfortsim-model.md` §3 in the same sitting, and the toolkit's models follow; nothing is saved up for the end.
+- **Tests at the thermostat** (Cory, 2026-12-18): it is a walk from his computer. One ask or one piece of information at a time, then wait. Do everything the VM can do first. Talk to him in °F; Celsius only as the API's literal value or inside the engine.
 - **Gates are Cory's** (design D3, §1): G0 probe and go/no-go, G1 design review, then v0.1, v0.2, v0.3, cut-over. Each gate ends with his review. **Before G1 `src/` is only the skeleton** (loads, does nothing): no engine, sensor, client or proxy code. Standing approval covers everything inside a gate.
 - **The skeleton and check builds never go into the house project under the release file name** (design D26, K7): a device added without its proxy cannot gain one. Throwaway file names only, until G2.
 - **Edge cases before code** (design D24, §1.1): `docs/edge-cases-daikin.md`, `edge-cases-control4.md`, `edge-cases-sensors.md` are written (read-only research, every claim sourced) and each row decided automatic / offered / forbidden-without-a-click before the code it bears on; rows with timing become simulation scenarios. Default: offer, don't act.
