@@ -10,7 +10,7 @@ The stock cloud driver controls the thermostat, as before. It stays until cut-ov
 
 - The v1 contract, [`design.md`](design.md), as a draft: the handoff's decisions, the probe questions P1 to P12, and the comfort engine's exact semantics (§4).
 - The simulation contract, [`comfortsim-model.md`](comfortsim-model.md). The simulation itself is being built (#3).
-- The repository scaffold: one CI job, the checks, the build script.
+- The repository is public and carries the Hue driver's kit (#10, [`scaffold-design.md`](scaffold-design.md)): checks, CI, release and deploy tooling, the dev loop, and a driver skeleton that loads and does nothing.
 
 ## Gates
 
@@ -27,4 +27,5 @@ The stock cloud driver controls the thermostat, as before. It stays until cut-ov
 - #4 What the ecobee Remote Sensor driver exposes in Composer (K5, Q3).
 - #5 Questions for the owner (Q8 to Q10).
 - #6 Settle K1 to K4 from the thermostat proxy protocol document (now in the reference tree).
+- #11 Edge-case research: thermostat, Control4, sensors (design §1.1), before G1.
 - #8 Find the thermostat by mDNS, select it, follow its address (design §3.1).

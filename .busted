@@ -1,0 +1,11 @@
+-- Ported from corytron/c4-xbox-driver@d9dbb44 .busted, with this project's
+-- driver directory on the search path.
+return {
+	_all = {
+		lpath = "src/?.lua;src/daikin_local/?.lua;tests/?.lua",
+	},
+	default = {
+		ROOT = { "tests/spec" },
+		pattern = "_spec",
+	},
+}

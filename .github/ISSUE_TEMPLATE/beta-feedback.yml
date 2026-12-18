@@ -1,0 +1,90 @@
+# Ported from corytron/c4-xbox-driver@d9dbb44 .github/ISSUE_TEMPLATE/beta-feedback.yml.
+name: Beta feedback
+description: What you saw while testing a prerelease of the driver (a version such as 1.0-beta.1)
+labels: [beta-feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing a prerelease. Before you paste anything, **replace your LAN
+        addresses (the thermostat's, the controller's), the thermostat's MAC address and
+        its mDNS name with placeholders**, for example `10.0.2.180` for the thermostat,
+        `10.0.2.10` for the controller, `00:00:5E:00:53:D1` for its MAC address and
+        `daikinone-thermostat-0053d1.local` for its mDNS name, and **never paste your
+        Daikin account (its e-mail or password) or the thermostat's serial number**. If
+        you think you have found a security problem, do not open an issue: see
+        `SECURITY.md`.
+
+        To go back to the stable release, follow "Going back" on the prerelease's page.
+  - type: input
+    id: version
+    attributes:
+      label: Prerelease version
+      description: The version the prerelease's page names (its tag without the v), and the **Driver Version** of the driver's device.
+      placeholder: "1.0-beta.1, Driver Version 60"
+    validations:
+      required: true
+  - type: input
+    id: c4-os
+    attributes:
+      label: Control4 OS version
+      description: The controller's OS version as Composer Pro reports it.
+      placeholder: "3.4.3"
+    validations:
+      required: true
+  - type: input
+    id: composer
+    attributes:
+      label: Composer Pro version
+      placeholder: "3.4.2"
+    validations:
+      required: true
+  - type: input
+    id: thermostat-model
+    attributes:
+      label: Thermostat model and firmware
+      description: The model (One Touch, One+, ...) and the firmware version the thermostat's own settings show; "unknown" for what you cannot see.
+      placeholder: "Daikin One Touch, firmware x.y.z"
+    validations:
+      required: true
+  - type: input
+    id: thermostat-settings
+    attributes:
+      label: The thermostat's setup
+      description: The equipment it runs (heat pump, furnace, dual fuel); how it reaches the network (Wi-Fi band, the access point's make); how many room sensors feed the driver; whether the stock cloud driver is still installed beside it; "unknown" for what you cannot see.
+      placeholder: "Heat pump; Wi-Fi; 4 sensors; cloud driver still installed"
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices involved
+      description: What this is about, for example the thermostat, a room sensor and the driver it comes from, an occupancy source, a Navigator (which one, and whether File › Refresh Navigators ran after the update), a keypad, programming, a Home / Away / Sleep period.
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What you did and what you saw
+      description: The steps (a setpoint or mode change on a Navigator, a keypad, programming, a Composer action, a change at the thermostat itself, ...), what the driver, the thermostat and the rooms did, and what you expected instead. Add what the driver's status properties showed.
+    validations:
+      required: true
+  - type: textarea
+    id: lua-output
+    attributes:
+      label: Lua output
+      description: Set **Debug Mode** to On on the device (Properties tab, then the row's Set button), do it again, paste the relevant lines of the device's Lua tab in Composer, and set Debug Mode back to Off. Addresses and identifiers replaced with placeholders.
+      render: text
+  - type: input
+    id: reported-by
+    attributes:
+      label: Reported another way
+      description: For the maintainer, when pasting feedback that came by another channel (a message, a call). Leave it empty for your own report.
+      placeholder: "By email from a tester"
+  - type: checkboxes
+    id: private-data
+    attributes:
+      label: Private data
+      options:
+        - label: I replaced LAN addresses, the MAC address and the mDNS name with placeholders and did not paste my Daikin account or the thermostat's serial number.
+          required: true

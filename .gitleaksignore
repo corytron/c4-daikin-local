@@ -1,0 +1,6 @@
+# Findings gitleaks may skip, one fingerprint (commit:file:rule:line) a line,
+# each with a comment saying why the value is not a secret (.gitleaks.toml).
+# Ported from corytron/c4-xbox-driver@d9dbb44 .gitleaksignore, whose three
+# entries were its fixed SmartGlass test keys; this project has none, so the
+# list is empty. Never add a real value here: fix the file or rewrite the
+# history instead.

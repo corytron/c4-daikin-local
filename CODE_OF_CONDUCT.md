@@ -1,14 +1,29 @@
 # Code of conduct
 
-This is a personal project for one home, put on GitHub in case it is useful to
-someone else. A few plain rules keep it pleasant:
+This is a personal project for one home that I have put on GitHub in case it
+is useful to someone else. Issues, discussions and pull requests are welcome,
+and a few plain rules apply to everyone who takes part, me included.
 
-- **Be civil.** Disagree about the driver, not about the person.
-- **Stay on topic.** This repository is about a Control4 driver for Daikin One
-  thermostats: what it does, what it should do, how to build and test it.
-- **No private data.** Do not post anyone's addresses, names or screenshots of
-  a real project, your own included.
+- **Be respectful.** Argue about code, texts and design, not about people.
+  No insults, no talking down.
+- **Stay on topic.** This repository is about a Control4 driver for Daikin
+  One thermostats: what it does, what it should do, how to build, simulate
+  and test it. Dealer disputes, equipment shopping, HVAC sizing and unrelated
+  software belong elsewhere.
+- **No harassment of any kind.** No personal attacks, slurs, sexualised
+  remarks, doxxing or pestering, here or anywhere else about what happened
+  here. One warning at most.
+- **Respect privacy and time.** Do not post anyone's addresses, MAC
+  addresses, the mDNS names or serial numbers of their thermostats, Daikin
+  accounts, room names or screenshots of their home, and do not demand
+  support or deadlines from a volunteer.
+- **Say what you mean, assume good faith.** A short, direct "this is wrong
+  because..." is the house style in reviews and reports; it is about getting
+  the driver right, not about the person.
 
-The maintainer may edit or remove anything that breaks these rules and block
-repeat offenders. To report a problem privately, contact
-[@corytron](https://github.com/corytron) through his GitHub profile.
+I may edit, hide or close anything that breaks these rules and block people
+who keep doing it. If something here bothers you, say so in the issue or
+discussion, or contact me privately through GitHub ([@corytron](https://github.com/corytron)).
+I will read it and answer in good faith.
+
+<!-- Ported from corytron/c4-xbox-driver@d9dbb44 CODE_OF_CONDUCT.md. -->

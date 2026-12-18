@@ -1,7 +1,12 @@
+# Ported from corytron/c4-xbox-driver@d9dbb44 .gitignore.
 build/
 *.c4z
-__pycache__/
-.ruff_cache/
+luacov.*.out
 .DS_Store
-# Private notes, the handoff, probe captures with real addresses: never tracked.
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
+**/devkey.lua
+# Private notes, the handoff, probe captures with real addresses and the ops log: never tracked.
 local/
