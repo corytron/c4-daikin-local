@@ -140,6 +140,7 @@ Write tests the same day, with the owner in the room (documented keys only; the 
 - Reads every 2 s for 10 minutes, with the writes above among them: 300 reads, none refused (P8, in part).
 
 - **An unknown key is refused**: `scheduleEnabled=true`, sent with the owner's go-ahead to `/control` and to `/settings`, got HTTP 200 with `error: true` and "Invalid request parameters", and nothing changed. A JSON body is not read at all ("Request body cannot be empty"): only form-encoded bodies are (P5, P21).
+- **Inventory (P19), from the owner**: the system has auxiliary (backup) heat, which matches `availableModes` listing emergency heat. So the upward step cap of §4.7 E5 applies to this house. Its differential is not read yet.
 
 Still open from the write tests: P10 (the Daikin app and the stock driver after a local write), and the latency of a wall change (P9; it showed within one 2 s read).
 
