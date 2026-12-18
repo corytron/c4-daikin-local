@@ -49,7 +49,7 @@ img { max-width: 100%; }
 <ul>
 <li>To Control4, one ordinary thermostat, controlled over Daikin&#39;s Local API on the home network, with no cloud in the control path.</li>
 <li>Averaging of several room temperature sensors, with occupancy weighting, and Home, Away and Sleep periods run from Control4.</li>
-<li>Control4 runs the periods, so the thermostat&#39;s own schedule must be switched off at the thermostat (Settings &gt; schedule). This will be a requirement of the driver, not an option.</li>
+<li>Control4 runs the periods, so the thermostat&#39;s own schedule must be switched off at the thermostat (Settings &gt; schedule). This will be a requirement of the driver, not an option. If the thermostat&#39;s local interface allows it, the driver will switch the schedule off itself and keep it off.</li>
 <li>Finding thermostats on the network by mDNS, letting the dealer pick one, and following it when its address changes.</li>
 </ul>
 <p>The control logic is developed against a simulation before it is written for the controller. The <a href="https://github.com/corytron/c4-daikin-local/blob/main/docs/status.md">project status</a> says how far the work has come.</p>
