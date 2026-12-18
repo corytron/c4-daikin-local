@@ -194,6 +194,40 @@ Literal readings taken where §4 is open, which the Lua must match (the toolkit'
 
 The thermostat's own schedule, on in a fifth of the trials, is simply another writer: every schedule point becomes a manual change and fights Control4's presets. No rule is needed beyond D4 (it stays off) and the detection of design §7.
 
+### 8.2 Revision 1 on the thermostat as measured (2026-12-18, #3)
+
+The measured profile of §3.2.1 is in both models (`--profile measured|wide|mixed`; mixed is 70% measured). Parity holds on both profiles, 15 of 15 mutations trip, and a test checks the measured thermostat's refusals, pushes and whole-write judging. A clean run of 150,000 trials of 24 h, trials with at least one break:
+
+| | measured (105,000) | wide (45,000) |
+|---|--:|--:|
+| I1 | 708 | 620 |
+| I2 | 4,279 | 7,671 |
+| I3 | 15,979 | 9,154 |
+| I4 | 0 | 0 |
+| I5 | 1,962 | 2,722 |
+| I6 | 5,645 | 9,552 |
+| I7 | 11 | 19,548 |
+| I8 | 9 | 65 |
+| I9 | 4,885 | 17,974 |
+| I10 | 0 | 141 |
+| device race / false lost | 0 / 0 | 2,715 / 13,075 |
+
+What the measurement changed:
+
+- **F2, F3 and F7 are gone** on this thermostat: with no write lag there is no write in flight to confuse with a person. False manual changes (I7) fall from 43% of trials to 0.01%; those 11 trials are not traced yet. The rules for them (design §4.7 E14) stay, for a firmware that behaves differently.
+- **F1 mostly goes**: the gap is enforced only in auto. What is left is targets set closer than the gap in auto, where keeping the gap moves cool far from the person's target (I2): design §4.7 E10 is the rule for it.
+- **F4 and F6 stay** as they were (a restart's pacing and sensors; changes while offline).
+- **F5 is worse**: two of the real limits are not whole °F, so a value rounded past one is refused, and revision 1 sends it again at every poll.
+
+Two findings that only the measured thermostat shows:
+
+| # | Finding | Breaks | Proposed in design §4.7 |
+|---|---|---|---|
+| M1 | `written` keeps the driver's whole-°F value while the thermostat holds it in tenths (78 °F is 2556 sent, 2560 held). Each wall press is then measured from the driver's value, so up to 5 cC of rounding is added to the person's target at every press, and it adds up | I6, I9 | E17 |
+| M2 | With no fresh sensor, an offset smaller than the deadband is never written away, and the next target is sent with it. One °F held in tenths can be 57 cC, one more than the band I5 allows | I5 | E18 |
+
+Assumed where §3.2.1 was open, until measured: limits are checked on the value in tenths; a push goes to the nearest whole °F that keeps the gap; a press or push past a limit is refused; other writers follow the API's rules; "too many requests" right after a write is not modelled apart from the 0 to 2% of polls.
+
 ## 9. Revision 2 (queued: design §4.7, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) added rules to the engine and cases to the world. None of this is in the core (#3). It is built with the move of design §4.7 into §4.1 to §4.6, in one pull request, before the study runs. Names are fixed here so the three documents, the model and the fixture use the same ones.

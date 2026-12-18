@@ -9,7 +9,7 @@ The stock cloud driver controls the thermostat, as before. It stays until cut-ov
 ## What exists
 
 - The v1 contract, [`design.md`](design.md), as a draft: the handoff's decisions, the probe questions P1 to P20, the comfort engine's exact semantics (§4), and a proposed decision for each of the 127 researched edge cases (§11).
-- The simulation contract, [`comfortsim-model.md`](comfortsim-model.md). The simulation's core is built and found seven flaws in the engine's first rules (its §8.1); the study and the Lua fixture are still to come (#3), on the corrected rules (#15).
+- The simulation contract, [`comfortsim-model.md`](comfortsim-model.md). The simulation's core is built and found seven flaws in the engine's first rules (its §8.1); it now also models the thermostat as measured on 2026-12-18, where three of those flaws disappear and two new ones show (§8.2); the study and the Lua fixture are still to come (#3), on the corrected rules (#15).
 - The edge-case research (#11): three documents, rows T, K and S, with sources. The decisions are proposals until the design review.
 - The repository is public and carries the Hue driver's kit (#10, [`scaffold-design.md`](scaffold-design.md)): checks, CI, release and deploy tooling, the dev loop, and a driver skeleton that loads and does nothing.
 
