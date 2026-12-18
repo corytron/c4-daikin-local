@@ -1,0 +1,19 @@
+[
+  {"name": "bug", "color": "d73a4a", "description": "Something does not work as the manual or a contract says"},
+  {"name": "enhancement", "color": "a2eeef", "description": "New behaviour or an improvement to existing behaviour"},
+  {"name": "documentation", "color": "0075ca", "description": "The manual, the docs folder, the README"},
+  {"name": "hardware", "color": "e99695", "description": "Needs the thermostat, the controller or a person in the house to close"},
+  {"name": "composer", "color": "1d76db", "description": "Composer Pro: properties, actions, bindings, Director behaviour"},
+  {"name": "daikin-api", "color": "fbca04", "description": "Daikin's Local API: endpoints, fields, firmware behaviour"},
+  {"name": "simulation", "color": "5319e7", "description": "The comfort-engine simulation, its model, parity and findings"},
+  {"name": "probe", "color": "c5def5", "description": "A measurement of the real thermostat or of another driver in Composer"},
+  {"name": "security", "color": "b60205", "description": "Hardening, secrets, trust boundaries"},
+  {"name": "good first issue", "color": "7057ff", "description": "Small and self-contained; a newcomer could take it"},
+  {"name": "question", "color": "d876e3", "description": "A decision or an answer is needed before work starts"},
+  {"name": "wontfix", "color": "ffffff", "description": "Decided against; kept for the record"},
+  {"name": "release", "color": "0e8a16", "description": "Releasing and publishing: checklists, history, GitHub settings"},
+  {"name": "ci", "color": "0e8a16", "description": "The workflow, the checks and the build script"},
+  {"name": "deploy", "color": "1d76db", "description": "Installing a release on the house controller"},
+  {"name": "dependencies", "color": "0366d6", "description": "Dependabot updates of pinned actions"},
+  {"name": "beta-feedback", "color": "bfd4f2", "description": "A tester's report on a prerelease (the Beta feedback form)"}
+]

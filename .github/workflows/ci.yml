@@ -1,0 +1,40 @@
+# One job: lint, test, build (the shared rules: a new repo starts minimal).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Lua 5.1, luacheck and busted
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks python3-lxml
+          sudo luarocks --lua-version=5.1 install luacheck 1.2.0-1
+          sudo luarocks --lua-version=5.1 install busted 2.2.0-1
+          pipx install ruff
+      - name: Get Control4's driver packager
+        run: git clone --depth 1 https://github.com/control4/drivers-driverpackager.git "$RUNNER_TEMP/dp"
+      - name: Run every check
+        env:
+          DP3: ${{ runner.temp }}/dp/dp3/driverpackager.py
+        run: tools/check.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: daikin-local-build-${{ github.run_number }}
+          path: build/*.c4z
+          if-no-files-found: ignore
