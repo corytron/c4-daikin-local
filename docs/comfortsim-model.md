@@ -57,6 +57,19 @@ Per-trial parameters are drawn from the ranges given. "cC" is hundredths of a de
 - **Wall presses**: a person changes a setpoint by one to four grid steps, 0 to 6 times a day, relative to what the wall shows at that instant. **Another writer** (app, voice): the same, 0 to 2 times a day, or a mode change.
 - **Reachability**: Wi-Fi drops of 20 s to 2 h, 0 to 3 a day. While unreachable, polls and writes fail and the driver is told offline after three failed polls.
 
+### 3.2.1 The measured thermostat (2026-12-18, firmware 4.1.6; design §2.1)
+
+Measurements go into the world as they arrive (the owner's rule, 2026-12-18). Each trial draws a **profile**: `measured` in 70% of invariant trials and in every study trial, `wide` in the rest. `wide` is §3.2 as written, kept so the engine stays safe when a firmware update changes the API. `measured` replaces these parts of §3.2:
+
+- **Grid**: the thermostat keeps setpoints in tenths of a degree C (a device grid of 10 cC). The wall, other writers and its own schedule step whole °F, reported in tenths. The driver's grid is whole °F with `tol` 5.
+- **Limits**: heat minimum 1000, cool maximum 3220, heat maximum = cool maximum less `delta`, cool minimum = heat minimum plus `delta`. They are not all grid points.
+- **`delta`**: degrees C, 200 in most trials (100 to 300 drawn in steps of 50 in the rest).
+- **Accepting a write**: no lag; the values are in place before the answer. A request still fails with probability 0 to 5%, half of those applied.
+- **Refusing a write**: outside its limits (not clamped), or, in auto only, inside the gap, or a mode change into auto while the setpoints are inside the gap. Nothing is applied. A write that carries the mode and both setpoints is judged as a whole. The answer says "refused"; revision 1 of the engine has no event for it and sees a success that never shows (a lost write), revision 2 gets `write_refused` (design §4.7 E4).
+- **Outside auto** the gap is not enforced.
+- **A wall press in auto** that would break the gap pushes the other setpoint by whole °F. Other writers push or are refused, drawn per trial (not measured).
+- **Too many requests**: 0 to 2% of polls come back as an error body and count as failed polls; a poll within a second of a write does so more often.
+
 ### 3.3 Sensors and their cloud
 
 - One sensor per room (some rooms have none; 0 to 8 sensors, and 5% of trials have none at all). Each reads its room with a fixed bias (sd 30 cC) and noise (sd 10 cC), quantized to 0.1 °F converted to cC.
