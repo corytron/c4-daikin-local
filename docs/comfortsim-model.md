@@ -157,3 +157,64 @@ Each table goes into `results/comfortsim.md` and its conclusion into §8 here. T
 ## 8. Findings
 
 None yet.
+
+## 9. Revision 2 (queued: design §4.7, #15)
+
+The edge-case research ([`design.md`](design.md) §1.1, §11) added rules to the engine and cases to the world. None of this is in the core (#3). It is built with the move of design §4.7 into §4.1 to §4.6, in one pull request, before the study runs. Names are fixed here so the three documents, the model and the fixture use the same ones.
+
+### 9.1 Worlds
+
+| Name | What the world does | Rows | Judged by |
+|---|---|---|---|
+| `refuse_writes` | windows (a locked screen, a utility event) in which a write gets a 2xx and is not applied, or gets `error: true` | T21 | I11 |
+| `rate_limit` | the thermostat refuses requests that come in a burst | T24 | I11, requests per minute |
+| `answer_form` | per trial, an accepted write answers an empty 2xx or `error: false` | T41 | parity |
+| `reboot_sentinel` | after a thermostat restart, some polls read 255 for the temperature and humidity and placeholder setpoints | T11 | I12, `sentinel_writes` = 0 |
+| `power_cut` | together: a driver restart, the thermostat unreachable for 1 to 10 minutes, then `reboot_sentinel` | T13 | I7, I12 |
+| `persist_lag` | the driver's last persisted change never reached the disk: the restored state is behind the thermostat | K14 | I7 against I6 |
+| `restore` | a start on state hours to weeks old | K15 | I7 |
+| `state_lost` | a start with no persisted state, with and without the mirrored targets | K43 | I10 |
+| `unit_flip` | `tempUnits` changes at the wall; the grid and the reported setpoints change with it | T26 | I7 |
+| `limits_f` | limits that are whole °F reported in tenths of a degree C, and limits that change during a trial | T28, T29 | I1 |
+| `schedule_hold`, `away_toggle`, `dr_event` | the thermostat moves its own setpoints: at quarter hours, to a fixed pair, for a utility window | T15, T16, T17 | `schedule_adopted` |
+| `second_engine` | two engines on one thermostat | T10, T25, K16 | `drift` |
+| `aux_stage` | auxiliary heat starts when the setpoint is far enough above the reading | T31 | I14, minutes of auxiliary heat |
+| `replace`, `reset_defaults` | a new unit, or a factory reset: the setpoints jump to defaults while the persisted state stays | T1, T8 | I7 |
+| `tstat_step` | the thermostat's own reading steps (its remote sensors joining or leaving) | T38 | comfort |
+| `replay` | the scheduled event in force is sent again at every reconnect and restart | K20 | I6 (a hold survives) |
+| `stall`, `clock_jump` | ticks stop for minutes to hours; the wall clock jumps either way | K45, K46 | I3, I4, I5 |
+| `auto_targets` | Control4 sets targets closer than the delta | K28 | I1 |
+
+Sensor draws: `resend` (the cloud repeats the last value every 180 s, also after the sensor died; S9, S20; I13), `low_noise` (a steady room that reports no change; S8; false stale count), `quantized` (whole °F or 0.5 °C sources; S7), `bad_value` (0 °C, −500.2 °F, 100 °C, alone or on every sensor after their hub restarts; S2; I12), `wrong_scale` (S3, K42), `drift_death` (S17), `flap` (S16), `register` (S27), `closed_room` (S29), `window` (S28), `feels_like` (a bias that moves with humidity; S24), `zero_weights` (S34), sensor state across restarts (S13), cloud loss for days (S12), and for occupancy `pet`, `blind`, `flap_occ` and stale occupancy (S39 to S43).
+
+### 9.2 Counters and invariants
+
+Design §4.7's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (movement of the targets not traced to a person), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
+
+### 9.3 Mutations
+
+| Name | Mutation | Trips |
+|---|---|---|
+| `round_after_clamp` | revision 1's order: clamp, then round | I1 (under `limits_f`) |
+| `static_grid` | the grid ignores `tempUnits` | I7 (under `unit_flip`) |
+| `no_tstat_plausibility` | a 255 reading enters the gap, or a write goes out on such a poll | I12 |
+| `no_sensor_plausibility` | an out-of-range sensor value enters the average | I12 |
+| `unbounded_resend` | a lost or refused write is sent again at every poll | I11 |
+| `no_step_limit` | one write moves the offset by the whole gap | I14 |
+| `repin_keeps_written` | a new pick keeps the old unit's `written` | I7 |
+| `replay_clears_hold` | a replayed event is applied as a new one | I6 |
+| `start_is_manual` | revision 1's start: any mismatch after a start is a manual change | I7 (under `persist_lag`) |
+| `wall_clock` | the engine's windows use the wall clock | I3 or I5 (under `clock_jump`) |
+| `zero_weight_div` | a zero total weight reaches the division | I1 or I2 |
+| `age_by_report` | a re-sent value keeps a dead sensor fresh | I13 (under `resend`) |
+| `forget_sensor_age` | sensor ages are lost at a restart | I13 |
+| `stale_occupied` | stale occupancy still counts as occupied | I13, or comfort |
+| `no_fight_detector` | offset writes go on against a second engine | `drift` without bound |
+
+### 9.4 Study sweeps
+
+`outlier` (the SG5 limit 200 to 800, exclusion on and off, with sun), `quantization` (source resolution against `S`: false stale count), `sensor_lag` (cloud delay 0 to 900 s against preset steps), `bias` (0 to 150: time at the clamp), `step` (`L` and `U` against recovery time and minutes of auxiliary heat). `sensors` gains the least fresh count and the rejoin rule; `occupancy` gains the step limit; `attic` and `safeguards` are split by heat and cool (S30).
+
+### 9.5 Not on the GPU
+
+Discovery and identity (T2 to T9, T14) are fixture tests of the discovery module. Parsing and scale (S1, S3, S4, S6) are Lua tests with fuzz vectors: the simulation works on integers already parsed. The proxy's rows are Lua specs and controller checks. Humidity, defrost and equipment faults are not modelled (T32, T34).

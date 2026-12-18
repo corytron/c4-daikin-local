@@ -43,13 +43,15 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D22 | Driver name and brand | open: Q10 |
 | D23 | The driver finds thermostats by mDNS, the dealer picks one, and the driver follows it by MAC when its address changes | decided (owner, 2026-12-18) |
 | D24 | Edge cases before code: the lifecycle research of §1.1 is written, and each case decided, before the code it bears on | decided (owner, 2026-12-18) |
+| D25 | The edge-case rows are decided as §11 lists them (automatic, offered, or forbidden without a click), each written into the section it bears on; the engine rules among them are revision 2 (§4.7) | proposed (research of 2026-12-18); the owner approves at G1 |
+| D26 | The first install in the house project declares the final proxy, static capabilities and sensor bindings (§6.1). The skeleton and every check build keep out of the house project under the release file name | in force now (K7: a device added without its proxy can never gain one); the owner confirms at G1 |
 
 ## 1. Gates (D3)
 
 | Gate | Ends with | State |
 |---|---|---|
-| G0 Probe | every question of §2 answered in `docs/probe-results.md`; one ecobee sensor added in Composer and what it exposes recorded; go or no-go agreed | reads done (§2.1); the write tests need the owner at the thermostat |
-| G1 Design review | this contract with no **probe** lines left; the edge-case documents of §1.1 written and their decisions in this contract; owner approves | not started |
+| G0 Probe | every question of §2 (P1 to P20) answered in `docs/probe-results.md`; one ecobee sensor added in Composer and what it exposes recorded; go or no-go agreed | reads done (§2.1); the write tests and P14 to P20 need the owner at the thermostat |
+| G1 Design review | this contract with no **probe** lines left; the edge-case documents of §1.1 written and their decisions in this contract; owner approves | the documents are written and their decisions proposed (§11, D25); open: the probe, the controller checks (#16), revision 2 in the simulation (#15), the study |
 | G2 v0.1 | parity with the stock cloud driver over the Local API, no averaging | |
 | G3 v0.2 | averaging and offset | |
 | G4 v0.3 | periods and occupancy | |
@@ -79,6 +81,8 @@ For every row the document says what happens today (nothing is built: what the c
 
 When: the three documents before G1, as inputs to the design review beside the probe results and the study. Discovery's rows (§3.1) before the discovery module at G2. A new feature after that starts with its rows.
 
+State (2026-12-18): the three documents are written, 41, 42 and 44 rows (#11). §11 is the register: every row, what it was decided as, and the section that carries it. The decisions are proposals until the owner approves them at G1 (D25); the research's values are starting values for the study. What the research could not verify is listed at the end of each document and became probe items (§2), controller checks (#16) or sensor checks (#4).
+
 The acceptance criteria of G2 to G5 are the handoff's ("Milestones and acceptance criteria"); they become issue checklists when each gate opens.
 
 ## 2. Step 0: the probe
@@ -93,15 +97,24 @@ Rules (D21): enumeration is GET-only; never request a path that reads like an ac
 | P2 | Are values Celsius whatever `tempUnits` says? | D6 |
 | P3 | What setpoint resolution survives a write and a read-back (0.1 °C, 0.5 °C, whole °F)? | §4 `R` and `tol` |
 | P4 | What happens to the Daikin schedule or hold when a setpoint is written locally? Does the thermostat later move the setpoint by itself? | D4, D10 |
-| P5 | What does a successful write answer (JSON `error: false`, or an empty 200)? How does it answer an unknown key? | client, D21 |
+| P5 | What does a successful write answer (JSON `error: false`, or an empty 200)? How does it answer an unknown key, a value outside the limits or the delta, and a value exactly at a limit? | client, D21, §4.7 E1 and E4 |
 | P6 | Undocumented fields or endpoints for schedule, away, outdoor readings, sensors? | scope |
 | P7 | Step size and update cadence of `spaceTemp` | §4 smoothing |
-| P8 | Latency, and the poll rate the thermostat tolerates | D11 |
+| P8 | Latency, and the poll rate the thermostat tolerates; what it answers when overloaded | D11, §7 pacing |
 | P9 | How quickly does a wall change appear, and how long after a write does a poll still return the old value? | §4 `G` |
 | P10 | Do local writes show in the Daikin app and the stock driver, and the reverse? | coexistence, Q9 |
 | P11 | What does `state` 0 mean? Does anything answer on UDP 10444? | state map |
 | P12 | Does moving one setpoint move the other (the thermostat keeping `setpointDelta`), in auto and outside it? | §4 detection |
-| P13 | Does the thermostat answer a direct mDNS question, and how often does it announce unasked? What does the TXT record show after a rename or with the Local API switched off? | §3.1 DF1, DF4 |
+| P13 | Does the thermostat answer a direct mDNS question, and how often does it announce unasked (the real interval, the record lifetime, a goodbye)? What does the TXT record show after a rename or with the Local API switched off? | §3.1 DF1, DF4, DF9 |
+| P14 | With the deadband set to 3 °F at the wall, then 4 °F: what does `setpointDelta` read? (its unit; T27) | §4.4 delta |
+| P15 | With the display in Celsius: which grid survives a write and a read-back, and what happens to the setpoints on the switch each way? (T26) | §4.7 E2 |
+| P16 | After a restart from the menu, and after the next firmware update: is the Local API still on, on the same port, with the same TXT keys? (T5, T6) | §3.1 DF11 |
+| P17 | During a restart from the menu, reading `/query/info` every 2 s for 3 minutes: which placeholder values appear, and do the setpoints and the mode survive? (T11) | §4.7 E3 |
+| P18 | With the schedule off and Away set at the wall: what does `/query/info` show, and does a local setpoint write end Away? (T16) | §7 |
+| P19 | An inventory read at the wall, no writes: demand response enrolled or not, Daikin remote sensors, the auxiliary heat source and its differential, a lock PIN (T17, T31, T38) | §7, §4.7 E5 |
+| P20 | With the screen locked: does `/control` apply, and what does it answer? (T21) | §4.7 E4 |
+
+P14 to P20 came from the edge-case research. In each, the wall steps (deadband, units, restart, Away, lock) are the owner's hands; the probe only reads, except the documented setpoint writes of P15, P18 and P20.
 
 ### 2.1 Measured so far (2026-12-18, reads only, firmware 4.1.6; #2)
 
@@ -113,7 +126,7 @@ Rules (D21): enumeration is GET-only; never request a path that reads like an ac
 
 ## 3. Shape (D1, D5, D15)
 
-One package, one driver instance per thermostat, the Control4 thermostat proxy (exact proxy name and capabilities: K1 below).
+One package, one driver instance per thermostat, the Control4 thermostat proxy (`thermostatV2` on binding 5001; §6.1).
 
 | Part | Responsibility |
 |---|---|
@@ -134,20 +147,25 @@ The owner's rule (2026-12-18): the driver finds the thermostats on the network b
 
 | # | Decision |
 |---|---|
-| DF1 | **Found Thermostats** is a list property the driver keeps current by itself: an mDNS question for `_http._tcp.local` at load and on a slow schedule, keeping only answers whose TXT has `brand`, `model`, `api_ver` and `mac` in Daikin's form. A row shows the name, model and address. |
-| DF2 | **A pick pins that thermostat** by the MAC in its TXT record. Before pinning, the driver reads `GET /` at the answer's address and port and requires the same `model` and `api_ver` as the TXT. The pin stores MAC, address and port. |
+| DF1 | **Found Thermostats** is a list property the driver keeps current by itself: an mDNS question for `_http._tcp.local` at load and on a slow schedule, keeping only answers whose TXT has the four keys `brand`, `model`, `api_ver` and `mac`. `mac` must parse as six hex bytes in any case and with any separator; `api_ver` must be an integer; `brand` and `model` are shown and never filtered on (measured: `DK` and `ONETOUCH`, not the spellings a reader might expect; T4). A row shows the name, the model, the address and the last three MAC bytes, and follows a rename (T3). An unpinned row leaves after three record lifetimes unseen; the pinned row never leaves by ageing or a goodbye, and shows since when it was last announced (T9). |
+| DF2 | **A pick pins that thermostat** by the MAC in its TXT record. Before pinning, the driver reads `GET /` at the answer's address and port and requires the same `model` and `api_ver` as the TXT. The pin stores MAC, address and port; the port is the record's, and a typed port wins (T6). |
 | DF3 | **Identity is the MAC.** The name is shown and never used as identity (the owner can rename a thermostat). The API itself offers no MAC, so the TXT record is the only source; DF5 bounds what a forged record can do. |
-| DF4 | **Follow**: after three failed polls the thermostat is reported offline (§7) and the driver listens and asks on mDNS for the pinned MAC. An answer with that MAC at another address, confirmed by `GET /` as in DF2, moves the address; the next poll is a read (I4). The thermostat announces at start and every 2 to 3 minutes by Daikin's page, so a move is followed within minutes without a scan. |
+| DF4 | **Follow**: after three failed polls the thermostat is reported offline (§7) and the driver listens and asks on mDNS for the pinned MAC. An answer with that MAC at another address or port, confirmed by `GET /` as in DF2, moves the pin; the next poll is a read (I4). A poll that does not parse counts as a failed poll (T14). The thermostat announces at start and every 2 to 3 minutes by Daikin's page, so a move is followed within minutes without a scan. |
 | DF5 | **Bounds** (the fan driver's hardening): a followed address stays inside the /24 of the address where the pinned thermostat last answered; per-window budgets on datagrams, records and bytes; device-supplied text is cleaned and cut before it reaches a property; the pinned MAC cannot be crowded out of a window. A thermostat that moves to another subnet is not followed. |
 | DF6 | **A typed address always wins** and is never restricted: the Address property stays, for networks where multicast does not reach the controller. An empty address on a pinned device stops both polling and following. |
-| DF7 | **Several thermostats**: one driver instance each. Every instance lists all it hears; two instances pinned to the same thermostat are not detected (it would need an undocumented read of a sibling's property) and the manual says so. |
+| DF7 | **Several thermostats**: one driver instance each. Every instance lists all it hears. Each publishes its pinned MAC in a variable; at a pick and at load it looks for a sibling instance with the same MAC, and on a match stops writing, names the other device and offers "Take over" (K16; whether an instance can list its siblings is controller check C12). The fight detector (§4.7 E8) is the backstop when that check fails (T10). |
 | DF8 | Events and status: "address changed" is logged and shown in a status property; no Composer step is needed. |
+| DF9 | **Identity in doubt stops writes** (T2, T14). A swapped lease or a replacement unit at the pinned address answers every poll, so DF4 never starts; two units can carry the same name, and the API offers no MAC. So every announcement heard and every answer to the driver's own question is checked: the pinned MAC at another address, the polled address under another MAC, or a `name` that changed between polls makes the driver read-only at once, with the status "identity in doubt", until an mDNS answer confirms the pinned MAC at the polled address or DF4 moves the pin. Nothing is written to an address whose last `GET /` did not match, and the unit found at the old address is never adopted. |
+| DF10 | **A different pick starts clean** (T1): §4.7 E7. A replaced thermostat is a new pick; the driver never moves the pin to another MAC by itself. |
+| DF11 | **Firmware and API version** (T5, T7): `firmware` and `api_ver` are shown, and a change is logged and fires an event. With an `api_ver` other than 1, reads go on while `/query/info` still has every required key, and writes stop until a click accepts that version. A missing required key is "API changed" and is handled as offline. The pinned MAC still announced while HTTP is refused reads "on the network, Local API not answering", with the wall setting to check. |
 
-Its lifecycle cases (thermostat replaced, renamed, factory reset, Local API switched off, two thermostats swapping addresses, a firmware update changing the TXT record) are rows of `docs/edge-cases-daikin.md` (§1.1), decided before the discovery module is written. Whether the thermostat answers a direct mDNS question or only announces is a probe item (P13).
+Its lifecycle cases are rows T1 to T14 of [`edge-cases-daikin.md`](edge-cases-daikin.md), decided in the table above (§11). They are judged by the discovery module's fixture tests (a swap trace, a rename, a changed record), not by comfortsim: identity lies outside the engine. Whether the thermostat answers a direct mDNS question or only announces is a probe item (P13); DF9 is quick only if it answers.
 
 ## 4. Comfort engine: exact semantics (D2, D6, D9, D10, D14)
 
 This section is the text the simulation's reference model, its GPU port and the Lua module are each written from. All three must agree on every trial (§8).
+
+§4.1 to §4.6 are **revision 1**, which the comfortsim core is built from (#3). §4.7 lists **revision 2**: the rules the edge-case research added. They move into §4.1 to §4.6 together with the model, the reference, the port and the fixture in one pull request (#15), before G1.
 
 ### 4.1 Numbers
 
@@ -223,51 +241,137 @@ I6 and I7 pull against each other under slow writes and coarse grids; finding th
 
 ### 4.6 Known side effect (owner told, handoff)
 
-The wall display shows the shifted setpoint and the thermostat's own reading, so it disagrees with Control4 by the offset.
+The wall display shows the shifted setpoint and the thermostat's own reading, so it disagrees with Control4 by the offset. A person who sets an absolute value at the wall sets it against that shifted display (T19): the status line reads "wall shows X (offset Y)", the `DEVICE_*_SETPOINT` variables carry the wall's values, and the manual explains it.
+
+### 4.7 Revision 2: rules from the edge-case research (D25; proposed)
+
+Each rule names its rows. Values are starting values for the study. Until #15 lands they bind nothing; they are what the owner is asked to approve at G1.
+
+| # | Rule | Rows |
+|---|---|---|
+| E1 | **Limits: round, then move inward.** `want = rgrid(user + applied)`; a `want` beyond a limit by more than `tol` becomes the grid point at or inside that limit. Revision 1 rounds after the clamp, which on a whole-°F grid lands outside a limit the thermostat reports in tenths of a degree C. In auto, when neither delta adjustment fits inside the limits, nothing is sent and "targets do not fit the limits" is reported. The targets themselves are never cut: a limit that later widens lets them through. | T28, T29, K27 |
+| E2 | **The grid follows the thermostat.** Each poll's `tempUnits` picks the grid: 0 is whole °F, 1 is a Celsius step (0.5 °C until P15 measures it), each with its own `tol`; the `R` property becomes an override. At the poll that shows a flip, a setpoint within one step of the new grid of its `written` is taken into `written` without a manual change, and the flip itself starts no write. | T26, T23, K26 |
+| E3 | **Implausible polls.** A `spaceTemp` outside 0 to 50 °C, or exactly 255 (the placeholder an open-source integration sees after a restart), is absent: it adds no gap sample, and Control4 keeps the last value. A poll whose setpoints lie outside its own limits, or whose limits are out of order or outside 0 to 50 °C, is not used for step 2 and nothing is sent on it: the engine stays unsynced. | T11, T13 |
+| E4 | **Refused and lost writes are bounded.** An empty 2xx or `error: false` is accepted (the poll still confirms). `error: true` is a refusal, not a failure: the reason is logged and the same values are not sent again until the targets, the mode, the limits or the delta change. Anything else is `write_failed`. After three lost writes of the same values, re-sending stops, the status reads "the thermostat is not accepting writes", and one retry follows after 5 minutes, 15 minutes, then every hour. | T21, T41 |
+| E5 | **Step limits.** One offset write moves `applied` toward `target` by at most `L` (start 100), so the first sample after an outage, a preset's new sensor set or a person walking between rooms cannot step the setpoint by the whole clamp. In heat and emergency heat an upward move is at most `U` (start 55, one °F, under the usual differential that starts auxiliary heat). A property can switch the offset off in emergency heat. | S15, S38, S42, T30, T31 |
+| E6 | **A start with doubt.** The state is one table with a schema number and `saved_at`, written only when a persisted field changes. At the first poll after a start, a setpoint that differs from `written` is "origin unknown", not a manual change, when `dev - user` is on the grid and within `C + R`: `written = dev`, `applied = dev - user`, the targets and the override are kept. Anything else is a manual change as in revision 1. State older than 6 hours drops `pending` and reports "started from old state", with its age and the offer "Take targets from the thermostat". With no persisted state the targets come from read-only mirror properties, which are saved with the project; with neither, step 1 runs and the status reads "targets taken from the thermostat: check them". The cost: a small wall change made while the driver was down can be read as offset, not as a change; the `persist_lag` and `restore` worlds measure both errors. | K14, K15, K43, K44 |
+| E7 | **A new pick starts clean.** Pinning a different MAC resets `written`, `prev`, `pending`, `applied` and `dirty`, keeps the targets and the override, takes the first poll's setpoints as `written` without a manual change, then sends the targets. | T1 |
+| E8 | **A fight stops offset writes.** More than four manual changes in an hour, or a manual change equal to plus or minus `applied` within `P` of a driver write, suspends offset writes: the offset is held, not withdrawn, and the status reads "another writer is changing the setpoints". Changes are still adopted (D10). A click resumes. | T25, T10, K16 |
+| E9 | **The engine's clock is its own.** `now` advances by each tick's real gap, clamped to between 0 and three poll intervals, so a clock set forward or back moves no window. A gap over three intervals is `offline(now)`, then read first. Wall time is used only for `saved_at` and the schedule. | K45, K46 |
+| E10 | **The targets keep the delta.** In auto the glue keeps `user_cool - user_heat >= delta` on the grid by pushing the other target, and tells Control4 both. A change in the poll that shows a switch into auto, equal to the thermostat's own delta push, is adopted and labelled "moved by the thermostat for auto". | K28, T37 |
+| E11 | **A replayed event is not a target.** A scheduled event that the proxy sends again on connect (§6.2) reaches `user_target` only when that occurrence was not applied before; a replay never clears a hold. | K20, K21 |
+| E12 | **Removal and return.** When the driver is removed from the project while online and not off, it sends one write of the targets' grid points (`applied = 0`), best effort (controller check C4). The same write is an action, "Return the thermostat to my targets", for cut-over, a factory reset and a controller being retired. | K12, T8 |
+
+Invariants revision 2 adds, and what I7 gains:
+
+| # | Invariant |
+|---|---|
+| I11 | Re-sends of the same values are bounded: three in a row at most, then E4's back-off; a refused value is not sent again while nothing changed. |
+| I12 | No sensor reading outside §5.1's range or beyond its gross-deviation limit enters `tavg`; no implausible thermostat reading enters the gap; nothing is sent on an implausible poll. |
+| I13 | A sensor that stopped measuring leaves the average within `S` of its last report, or within the stuck threshold when its last value keeps being re-sent and exclusion is on. |
+| I14 | One offset write moves `applied` by at most `L`, and upward in heat or emergency heat by at most `U`. |
+| I7 | also: not from a unit flip, a new pick, a replayed event, a start on old state, or a second engine. |
 
 ## 5. Sensor manager (D7, D16, D17)
 
 - At least eight slots. Per slot: a temperature source, a weight, an optional occupancy source, and the presets it takes part in. Last value and age are visible in Composer for every slot.
 - Two input routes, chosen per slot: a **binding** (an input connection that consumes a temperature source; `TEMPERATURE_VALUE` is the class the thermostat proxy uses, K2) or a **variable watch** (a property names a device and one of its variables).
-- A reading older than `S` leaves the average. With no fresh reading the engine gets no `tavg`, the offset goes to zero, and an event fires.
+- A reading older than `S` leaves the average. With no fresh reading the engine gets no `tavg`, the offset goes to zero, and an event fires (S44).
 - Occupancy (D16), chosen per preset: occupied sensors weigh three times as much, or only occupied sensors count, falling back to all when none is occupied. ecobee reports "occupied" for 30 minutes after motion: fine as a weight, too coarse as a trigger.
-- The average is `rmean` over weighted cC values, so it is an integer too.
+- The average is `rmean` over weighted cC values, so it is an integer too. Weights are whole numbers 0 to 10; 0 leaves the slot out; a total fresh weight of 0 is "no fresh sensor", so the division by a zero total is never reached (S34).
 - The driver never depends on ecobee: the first sensors are spare SmartSensors read through Control4's ecobee Remote Sensor driver, whose data comes through ecobee's cloud no faster than every 3 minutes. That chain is why `S` and the fail-safe exist. The control path to the thermostat stays local.
+
+### 5.1 Safeguards from the sensor research (D25; proposed)
+
+Starting values, for the study to move. "Offered" means a status, an event or a property: the driver reports and the dealer acts. Nothing here re-points a slot, picks a replacement source or drops a room by itself (S6, S21, S22, S29, S37: forbidden without a click).
+
+| # | Safeguard | Kind | Rows | Start |
+|---|---|---|---|---|
+| SG1 | Only a finite number is a reading. Anything else (text, empty, "unknown", missing) keeps the slot's previous value and age; the status shows the raw text, cleaned and cut. | automatic | S1, S18 | |
+| SG2 | A plausibility range on the converted value; outside it the reading is no reading and the slot shows "implausible" (placeholders such as 0 °C, −500.2 °F and 100 °C leak out of ecobee chains). | automatic | S2, S3, S18, K42 | 5.00 to 45.00 °C, a property |
+| SG3 | The scale is stated, never guessed: a binding reads the Celsius key by name, else converts the Fahrenheit key; a variable watch has a per-slot scale (°C, °F, tenths of °F). A slot implausible in its scale and plausible in the other shows "wrong scale?". The status shows the watched variable's name beside its value. | automatic; the scale is offered | S3, S4, S6, K40 | per slot |
+| SG4 | A reading far from the thermostat's own last reading is left out while it lasts (not judged while the thermostat is offline). | automatic | S4, S5 | 1000 |
+| SG5 | A reading far from the median of the other fresh slots is flagged "outlier" (direct sun). Leaving it out is a property, off. | offered | S5, S26 | 400 |
+| SG6 | Two ages per slot: since the last report and since the last change. Freshness uses the source's own liveness where it has one and the report age; a room that is simply steady is not stale. At age `S/2` a bound source is asked for its value once; an answer refreshes the age. | automatic | S8, S9, S20, S23, K39 | `S` 1800 s |
+| SG7 | A stuck detector: no change for a long time while the thermostat or another fresh sensor moved. The slot shows "stuck?" and an event fires. Leaving it out is a property, off, until the first real data. | offered | S9, S10, S17 | 6 h, 100 |
+| SG8 | A stale slot rejoins after two reports some time apart; slot events are limited to one per slot per hour; "no fresh sensors" repeats daily while it lasts, with since when. | automatic | S12, S16, S18, S25 | 2 reports, 180 s |
+| SG9 | The step limit of §4.7 E5. | automatic | S15, S38, S42 | 100 |
+| SG10 | A least number of fresh sensors; below it the target is 0 and an event fires, so one remaining sensor does not steer alone. | offered | S35 | 2 with three or more slots configured, else 1 |
+| SG11 | Whole-number weights, 0 leaves the slot out, a zero total is no fresh sensor; a non-finite value never reaches the engine. | automatic | S34 | 0 to 10 |
+| SG12 | Source identity: this driver's own device is refused as a source (a loop); the same source in a second slot shows "duplicate of slot N" and is ignored; a source that is another thermostat's proxy gets a warning. | automatic; the warning is offered | S33, S36, K31 | |
+| SG13 | Sensor state persists (value, report time, change time). After a restart a value equal to the persisted one keeps its ages; a different one is fresh now. | automatic | S13, K13, K40 | |
+| SG14 | Binding messages: "unavailable" is stale at once; a last-known value is shown and not counted until it changes; ages come from the driver's clock, and a negative age is unknown. One ask for the value after a binding is made; silence is not an error. | automatic | S14, S23, K38 | |
+| SG15 | Sources are re-checked at load and hourly and re-registered; a missing device or variable is "source missing", stale at once, with an event; an unbind empties the slot; "Clear slot" is an action. | automatic; never a replacement | S6, S21, S22, K41 | 1 h |
+| SG16 | Occupancy: a change counts after it has held; occupancy older than `S` is unoccupied; "only occupied" means occupied among fresh slots, falling back to all fresh slots; flags for "occupied continuously" and "never occupied", and a per-slot "ignore occupancy". | automatic; the flags are offered | S39 to S43 | 600 s, 24 h, 7 d |
+| SG17 | The offset at the clamp for a long time names the slot that contributes most (a room the equipment cannot reach, a biased sensor). Leaving that slot out is the dealer's click. | offered | S29, S26, S31 | 2 h |
+| SG18 | Per-slot calibration set by a person after a side-by-side test, and the share of the last 7 days spent at the clamp in the status. | offered | S31, S24 | 0, ±300 |
+| SG19 | Slot diagnostics, reported and never acted on: the report interval tripling (a dying battery), a lasting level shift against the median (a moved sensor), 24 hours stale ("check the source"), changes that follow the equipment's state (a sensor by a register). | offered | S17, S19, S20, S21, S27 | 200 for a day |
+
+Left to the study before any rule: slow cloud readings beside a fresh thermostat reading (S11, sweep `sensor_lag`) and a clamp per direction or per mode (S30). Left to the setup guide: on the downstairs ecobee, humidity adjustment off and the spare sensors out of every comfort setting, once the Composer check shows what that does to their reports (S24); a room that gains its own equipment is excluded by the dealer (S37). The thermostat's own reading being the unrepresentative one is the case the driver exists for (S32). Nothing is done for an open window or an exterior wall (S28) or for a coarse source (S7) beyond the rules above.
 
 ## 6. Control4 surface (D8)
 
-From the handoff. The proxy facts are the handoff's reading of the DriverWorks thermostat proxy guide and are **unverified here** until `edge-cases-control4.md` (§1.1) settles K1 to K4 from the proxy protocol document, which is now in the local reference tree (`~/c4-tools/reference/docs-driverworks-proxyprotocol-tstat`).
+The proxy facts are read from Snap One's thermostat proxy guide in the local reference tree ([`edge-cases-control4.md`](edge-cases-control4.md), "K1 to K4 settled"). What the guide does not say outright carries the controller check that settles it (C1 to C13, #16). The guide is newer than the owner's OS; C7 checks that it holds there.
 
 | Navigator item | Source |
 |---|---|
-| Current temperature | the average while a sensor is fresh, else the thermostat's reading; a property can force the thermostat's reading |
-| Heat and cool setpoints | the person's targets, never the shifted setpoints (I9) |
+| Current temperature | the average while a sensor is fresh, else the thermostat's reading; a property can force the thermostat's reading. Sent only when the shown value changes (K30) |
+| Heat and cool setpoints | the person's targets, never the shifted setpoints (I9); "limited to X" when a limit cuts what is sent (T29) |
 | HVAC mode, state, humidity | `mode`, `state` mapped, `spaceHum` |
-| Preset and hold | the active preset; a manual override shows as a hold |
+| Preset and hold | the active preset; a manual override shows as a hold (§6.2) |
+| Offline | a dash for the temperature and no controls, after three failed polls (K33) |
 
-- Properties: connection (Found Thermostats, address, port, poll interval; §3.1), sensor slots, control (§4.2 plus stale timeout and occupancy behaviour), read-only status (model, firmware, online, thermostat reading, average, offset, device setpoints, last write, fresh sensor count, each slot's value and age), debug.
-- Variables: `AVERAGE_TEMPERATURE`, `THERMOSTAT_TEMPERATURE`, `CURRENT_OFFSET`, `DEVICE_HEAT_SETPOINT`, `DEVICE_COOL_SETPOINT`, `FRESH_SENSOR_COUNT`, `MANUAL_OVERRIDE`.
-- Events: manual override started and cleared; sensor went stale and recovered; no fresh sensors; offset reached its clamp; thermostat offline and online.
-- Commands: averaging on or off; clear the manual override; include or exclude a sensor; poll now.
-- Modes: off (the driver writes nothing), heat, cool, auto and emergency heat pass through; fan and dry do not exist on this equipment and are offered only if `availableModes` lists them.
+### 6.1 The first house install (D26)
 
-To verify before the driver XML (K-items):
+- **Proxy**: `thermostatV2` on binding 5001, class `THERMOSTAT` (K1). The guide never writes the proxy's name; it rests on two indirect sources, so C1 confirms it.
+- **A device added without its proxy can never gain one** by an update: the fix is delete and re-add, which loses its programming (K7). So the skeleton and every check build use a throwaway file name and never enter the house project under the release file name, and `deploy/house.yaml` names no release until G2.
+- **Fixed at the first install** (a change needs a controller reboot; K8): connection status; the remote-sensor capability (K34: mapped to averaging on or off only if C8 shows a usable toggle); the lists of states and fan states; no legacy schedule; no scale change from Control4 (K26); two setpoints, not one (K29); the first limits and resolutions; eight temperature input bindings (proposed ids 101 to 108; K38); every variable, with a fixed id, created in `OnDriverInit` and checked against a manifest in CI (K48). The `jit` attribute is never changed after 1.0 (K11).
+- **States and fan**: Daikin's eight states are mapped once. Overcool for dehumidification shows as cooling, with the reason where the proxy allows (T32); the waiting states show idle, never a fault (T33); a `state` outside 1 to 8, 0 included, is "unknown", logged once, and never mapped to idle or off (T35, P11). Fan auto, on and circulate map to 0, 1 and 2 and are sent only when Control4 asks; `fanState` is not used (T36).
+- **Sent at run time**, at late init and whenever the proxy asks, every send idempotent (K9, K13): presets and preset scheduling (switched on at G4 without a reboot; K19, C2), the preset field template, humidity (on when the first poll carries `spaceHum`, never off again; K32), the limits (run-time limits are whole numbers: whole °F, Celsius rounded inward; K27), the resolutions (1 °F and 0.5 °C until P3), the deadbands rounded up from `setpointDelta` (K28), the mode list from `availableModes` (K29, T29). A mode Control4 asks for that the thermostat does not list is refused locally. Extras are not declared in v1 and can be added later without a reboot (K35).
+- **One code path for OS 3.x and 4.x**: presets by name, an id used only when present, no capability newer than the minimum OS (K17).
+
+### 6.2 Presets, schedule and hold (G4)
+
+- **Who runs the schedule** (K3): Director's preset scheduler decides when; the driver receives the event, applies that preset's targets and confirms it. The driver stores nothing per preset: targets, sensor set and occupancy behaviour live in the preset's own fields (K22, K24).
+- **Replay** (K20, §4.7 E11): the proxy sends the event in force again every time the driver reports itself connected, and at Director start. Applied blindly, that erases a held wall change after any reconnect. So the driver persists the last occurrence it applied (preset, the event's day and time, the date) and keeps the last event list: the same occurrence is confirmed without touching a target; a new one, one missed while Director was down included, is applied. C5 checks the replay on the owner's OS.
+- **Connected** is reported only on a real change: false from load until the first good poll (K10), false after three failed polls, true after one good poll (K33).
+- **Hold** (K21): Off, Until Next, Permanent. A wall change, a Navigator setpoint or a preset run by hand sets the default hold, a property (start Until Next; Q11). The next scheduled event ends Until Next and is applied; under Permanent it is recorded and not applied. Hold off clears the override and applies the event in force.
+- **A preset's sensor set** (K2, K23; C6): a preset field is one choice from a list the driver defines, and a multi-select field is not documented. So a preset names one of `all` and `set1` to `set4` (values fixed for good, labels from properties) and each slot says which sets it is in. A second list field picks D16's occupancy behaviour. A missing or unknown value means `all`.
+- **Presets edited** (K22): the active preset edited with no hold applies its new targets; renamed, the new name is shown; deleted, no preset is shown and the targets stay.
+- **Scales** (K24, K25, K26): the proxy's scale follows the polled `tempUnits`; values are read in the proxy's scale and converted to cC (whole °F there and back is exact); the integer setpoint notification is never used, because it loses half degrees.
+- **Offered once, never at every start**: "Create Home, Away and Sleep presets" (K10; that a driver may add presets to its own proxy is unverified).
+
+### 6.3 Properties, variables, events, commands
+
+- Properties: connection (Found Thermostats, address, port, poll interval; §3.1), sensor slots ("Slot N …", parsed by pattern into one table, no handler per property; K47), control (§4.2, §4.7, §5.1), the targets mirrored read-only (§4.7 E6), read-only status (model, firmware, API version, online, thermostat reading, average, offset, device setpoints as "wall shows X (offset Y)", last write, fresh sensor count, each slot's value, ages and flags), debug.
+- Variables: `AVERAGE_TEMPERATURE`, `THERMOSTAT_TEMPERATURE`, `CURRENT_OFFSET`, `DEVICE_HEAT_SETPOINT`, `DEVICE_COOL_SETPOINT`, `FRESH_SENSOR_COUNT`, `MANUAL_OVERRIDE`, and the pinned MAC (DF7).
+- Events: manual override started and cleared ("changed outside Control4", not "at the wall"; T18); sensor went stale and recovered; no fresh sensors; offset reached its clamp; thermostat offline and online; changed while offline; identity in doubt; another writer; not accepting writes; started from old state; same thermostat as another device; sensor source missing; firmware or API version changed; settings changed at the thermostat.
+- Commands: averaging on or off; clear the manual override; include or exclude a sensor; clear a slot; poll now; return the thermostat to my targets; take targets from the thermostat; take over; resume offset writes; accept an API version.
+- Modes: off (the driver writes nothing), heat, cool, auto and emergency heat pass through; fan and dry do not exist on this equipment and are offered only if `availableModes` lists them. Every Control4 path to a target, legacy commands included, goes through `user_target` (K36).
+
+Still to verify:
 
 | # | Check |
 |---|---|
-| K1 | Confirm the proxy name and each capability below against the thermostat proxy protocol document. |
-| K2 | `can_preset`, `preset_fields`, `can_preset_schedule`, `SET_EVENTS`; can a preset field carry a sensor selection? |
-| K3 | Does the Director or the driver execute scheduled preset events? (needed before G4) |
-| K4 | `has_connection_status`, `has_humidity`, `setpoint_*` limits and resolution with `DYNAMIC_CAPABILITIES_CHANGED`, `ALLOWED_HVAC_MODES_CHANGED`, `has_extras`, `has_remote_sensor` |
-| K5 | What Control4's ecobee Remote Sensor driver exposes to another driver: Connections and Programming variables of one sensor in Composer (Q3). If neither route works, stop and bring the owner the alternatives. |
-| K6 | Siri through Home Connect and Homebridge reads the temperature and sets the target (after G2). |
+| K1 to K4 | Answered from the guide (above). Left for the controller: C1 (the proxy name), C2, C5, C6, C7. |
+| K5 | What Control4's ecobee Remote Sensor driver exposes to another driver: Connections and Programming variables of one sensor in Composer (Q3, #4, C9). No public documentation was found. If neither route works, stop and bring the owner the alternatives. |
+| K6 | Siri through Home Connect and Homebridge reads the temperature and sets the target (after G2; C13). Neither guide mentions the bridges, and how a bridge maps auto's two setpoints to one target is unknown (K37). |
 
 ## 7. Failure handling
 
-- Thermostat unreachable: report offline to Control4 and stop writing. On reconnect, read first and then resume (§4.4 offline, I4).
-- Driver restart: restore from persisted state (§4.4 start, I10).
-- A write that fails: reverted and retried at the next poll (§4.4 write_failed).
-- Another writer (the Daikin app, its away and geofencing, a voice assistant, the stock driver): indistinguishable from the wall, so it is a manual change (D10). What stays enabled is the owner's call (Q9).
+- **Thermostat unreachable** (T12, K33): report offline to Control4 and stop writing. On reconnect, read first and then resume (§4.4 offline, I4).
+- **Driver restart** (K13): restore from persisted state (§4.4 start, I10; §4.7 E6 for state that may be behind the thermostat or weeks old). An update in place judges a write in flight by the next poll (K11).
+- **Thermostat restart, house power cut** (T11, T13): placeholder readings are not readings (§4.7 E3).
+- **A write that fails, is refused or is lost**: nothing is assumed; the next poll decides (§4.4 write_failed). Re-sends are bounded and a refusal is not repeated (§4.7 E4).
+- **Pacing** (T24): one request in flight; at least 1 s between requests and 3 s between writes; "poll now" folds into the next slot; target changes within 2 s become one write; a slow thermostat gets back-off, not retries.
+- **Another writer** (T18, T22; the Daikin app, a voice assistant, the stock driver, another local client): indistinguishable from the wall, so it is a manual change (D10), reported as "changed outside Control4". What stays enabled is the owner's call (Q9).
+- **The thermostat's own features** (T15, T16, T17, T38): detected and reported, never fought. A change of both setpoints at once, not following a driver write and near a quarter hour, is tagged "looks like the thermostat's schedule"; twice at the same time of day raises "the thermostat's schedule seems on". A jump of both setpoints to a pair seen before is tagged "thermostat Away?". The change is still adopted. The manual says to turn the schedule, Away and geofencing off at the thermostat (D4) and to use Control4's sensors in place of Daikin's remote sensors; demand response is the owner's choice. P19 records what is fitted, and a step of more than 1 °C in `spaceTemp` between polls is logged.
+- **A writer that fights** (T25, T10): §4.7 E8.
+- **Factory reset, or any change while offline** (T8): a change seen at the first poll after more than 10 minutes offline is reported "changed while offline". Restoring is one click ("Return the thermostat to my targets"), never automatic (D10).
+- **Settings changed at the thermostat** (T23, T26, T27): a change of `tempUnits` or `setpointDelta` is logged as its own event; the grid follows (§4.7 E2); the driver never writes `/settings` (D21).
+- **Driver removed** (K12): §4.7 E12.
+- **The stock cloud driver until cut-over** (T20, K18): a cut-over checklist at G5: its programming and scheduled presets moved off it, no schedule command used on it, a distinct name (Q10). Nothing automatic.
+- **Not handled**: defrost, equipment faults and lockouts (T34) and the thermostat's own clock (T39). The manual points to the wall and the app.
 
 ## 8. Simulation (D13)
 
@@ -275,6 +379,8 @@ To verify before the driver XML (K-items):
 
 1. **Invariants.** Millions of timelines of §4 against a modelled thermostat, house, sensors, cloud, person and network; I1 to I10 judged against an independent reference model; mutations prove each invariant can fail. When the Lua engine exists (after G1), the same traces are replayed through it in CI and must match event for event.
 2. **Design study.** How clamp, window, deadband, pacing, grid and poll interval trade comfort against writes and compressor starts on an inverter system, across the range of answers the probe may give. Its tables go to the design review. The thermal model is a model: its numbers rank options, they do not predict the house.
+
+The edge-case rows that involve timing or a race are worlds, counters and mutations of the model ([`comfortsim-model.md`](comfortsim-model.md) §9, #15); §11 says for each row whether it is simulated, tested another way, or cannot be.
 
 Rule from the sibling drivers: the simulation follows the driver. A pull request that changes §4 or the engine changes the model, the port and the fixture with it.
 
@@ -284,7 +390,7 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 - **No internet reliance**: discovery is mDNS on the LAN (§3.1) and control is local HTTP. Sensor readings may arrive through a vendor cloud by way of another driver; the fail-safe covers its loss. No cloud fallback for control is built unless the no-go of §1 is reached and the owner chooses it.
 - **Control4 is the source of truth** for periods (D4). The Local API exposes no schedule, so the Daikin schedule is turned off by the owner at the thermostat, and P4 decides how the driver notices it coming back.
 - **No one-off tooling in the driver**: house facts come from the probe and VM tools.
-- **Security**: the API has no authentication; anything on the thermostat's network can control it. The VLAN is the owner's call; the driver parses every answer defensively.
+- **Security**: the API has no authentication; anything on the thermostat's network can control it. The VLAN is the owner's call, and the manual recommends a rule that lets only the controller and the owner's tools reach the thermostat's port (T40); the driver parses every answer defensively.
 
 ## 10. Open questions for the owner
 
@@ -294,11 +400,163 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 | Q4 | Do the sensors reach the downstairs ecobee from the upstairs rooms? | G3 |
 | Q5 | Does motion upstairs disturb the downstairs ecobee's Smart Home/Away? | G3 |
 | Q6 | Does offset control behave on the inverter system (hunting; a clamp too small when the attic runs hot)? | G4; the study of §8 gives a first answer, the v0.2 logs the real one |
-| Q7 | Can a preset carry a sensor set (K2, K3)? | G4 |
+| Q7 | Can a preset carry a sensor set? By the guide, yes, as one of up to four named sets (§6.2); C6 checks the screens | G4 |
 | Q8 | Composer and OS targets (assumed: those of the Hue driver) | G1 |
-| Q9 | What else may write to the thermostat (Daikin app, away, geofencing, voice, the stock driver)? | G3 |
+| Q9 | What else may write to the thermostat (Daikin app, its schedule, Away and geofencing, demand response, voice, the stock driver)? P19 is the inventory | G3 |
 | Q10 | The driver's name in Composer, and whether it gets a brand of its own | G2 |
+| Q11 | The default hold after a change at the wall or in Navigator: until the next scheduled event, or permanent (§6.2)? | G4 |
+| Q12 | The proposed decisions of §11 (D25), above all the starting values and which offered exclusions start on | G1 |
 
 (Q1 of the handoff is answered in §2.1: the Local API is on. Q2 is the probe, §2.)
 
 Backlog, not scheduled: outdoor temperature and humidity from another source; Aqara and other sensor sources; an extras page in Navigator. A dedicated attic mini-split is under consideration, so sensor participation must stay easy to change.
+
+## 11. Edge-case register (D24, D25)
+
+Every row of the three research documents, what it is decided as, and the section that carries the decision. **A** automatic, **O** offered (a property, an action, a status or an event the dealer acts on), **F** forbidden without a click. All of it is proposed until the owner approves it at G1. The row's evidence, risk and sources are in its document. Where the documents number an invariant or name a mutation differently, §4.7 and [`comfortsim-model.md`](comfortsim-model.md) §9 hold: the sensor document's I11, I12 and I13 are I12, I13 and I14 here, both documents' `no_plausibility` is split in two, and the one plausibility range for a sensor is 5 to 45 °C.
+
+How each row is tested: the engine rows by comfortsim ([`comfortsim-model.md`](comfortsim-model.md) §9); discovery rows T1 to T9 and T14 by the discovery module's fixture tests; parsing and scale rows by Lua tests with fuzz vectors; proxy rows by Lua specs against the fake runtime and by the controller checks of #16. T32, T34 and T39 cannot be simulated.
+
+### The thermostat ([`edge-cases-daikin.md`](edge-cases-daikin.md))
+
+| Row | Case | Decided as | Carried by |
+|---|---|---|---|
+| T1 | Thermostat replaced (new unit, new MAC) | F | §3.1 DF10, §4.7 E7 |
+| T2 | Another thermostat answers at the pinned address (two swapped leases, or a new unit took the old one) | A (stops writes) | §3.1 DF9 |
+| T3 | Renamed at the wall or in the app | A | §3.1 DF1 |
+| T4 | TXT values not in the form Daikin's page shows | A | §3.1 DF1 |
+| T5 | Firmware update, applied by the thermostat itself | A report; F writes | §3.1 DF11 |
+| T6 | The port changes (80 or 8081) | A | §3.1 DF2, DF4 |
+| T7 | Local API switched off at the wall | A (diagnosis) | §3.1 DF11 |
+| T8 | Factory reset | O | §7, §4.7 E12 |
+| T9 | Record lifetime, announce interval, goodbye | A | §3.1 DF1 |
+| T10 | One thermostat picked by two instances | A | §3.1 DF7, §4.7 E8 |
+| T11 | Thermostat restart (menu, update, brown-out) | A | §4.7 E3 |
+| T12 | Wi-Fi loss | as written | §7 |
+| T13 | Power cut to the house | A | §4.7 E3, E6 |
+| T14 | Address change, reused old address, subnet move | A; O for a subnet move | §3.1 DF4, DF5, DF9 |
+| T15 | Schedule left on; a hold that expires | A detect; O fix | §7 |
+| T16 | Away and geofencing at the thermostat | O | §7 |
+| T17 | Utility demand response | O | §7 |
+| T18 | The Daikin app and voice assistants | as written | §7, §6.3 |
+| T19 | A person at the wall sets an absolute value against a shifted display | O | §4.6 |
+| T20 | Coexistence with the stock cloud driver until cut-over | O | §7 |
+| T21 | A write the thermostat does not take | A | §4.7 E4 |
+| T22 | Other local clients | manual | §7 |
+| T23 | Settings changed by other writers (`tempUnits`, `setpointDelta`) | A | §4.7 E2, §7 |
+| T24 | Request floods and the poll rate | A | §7 |
+| T25 | A writer that fights (a second engine, DR, a schedule) | A suspend; O resume | §4.7 E8 |
+| T26 | Display units changed at the wall (°F and °C) | A | §4.7 E2 |
+| T27 | `setpointDelta`: its unit and its changes | A | §2 P14, §7 |
+| T28 | Setpoints at a limit: rounding after the clamp | A (a contract fix) | §4.7 E1 |
+| T29 | Limits or available modes changed (dealer, equipment added) | A | §4.7 E1, §6.1 |
+| T30 | Emergency heat (mode 4) | A; O switch | §4.7 E5 |
+| T31 | Auxiliary heat (`state` 8) started by an offset step | A | §4.7 E5 |
+| T32 | Dehumidification overcool (`state` 2) | A | §6.1 |
+| T33 | Waiting states (6, 7) and compressor delay | A | §6.1 |
+| T34 | Defrost, equipment faults, lockouts | none | §7 |
+| T35 | `state` 0 and values outside the list | A | §6.1 |
+| T36 | Fan modes | A | §6.1 |
+| T37 | Mode changed at the wall while an offset is applied | A | §4.7 E10 |
+| T38 | The thermostat's own remote sensors | O | §7 |
+| T39 | The thermostat's clock, daylight saving, time zone | none | §7 |
+| T40 | No authentication | O | §9 |
+| T41 | Answer forms of a write | A | §4.7 E4 |
+
+### Control4 ([`edge-cases-control4.md`](edge-cases-control4.md))
+
+K1 to K6 are §6's own items.
+
+| Row | Case | Decided as | Carried by |
+|---|---|---|---|
+| K7 | Proxy-less skeleton, proxy added later | F | §6.1, D26 |
+| K8 | A `<capabilities>` change | A | §6.1 |
+| K9 | What the proxy holds after a restart | A | §6.1 |
+| K10 | Driver added | A; O action | §6.2 |
+| K11 | Updated in place | A; F | §7, §6.1 |
+| K12 | Driver removed | A best effort; O action | §4.7 E12 |
+| K13 | Director restart, controller reboot | A | §6.1, §5.1 SG13 |
+| K14 | Power cut, persisted values behind the thermostat | A | §4.7 E6 |
+| K15 | Project restored from a backup | A; O | §4.7 E6 |
+| K16 | A second instance on the same thermostat | A; O take over | §3.1 DF7, §4.7 E8 |
+| K17 | OS 3.x against 4.x | A | §6.1 |
+| K18 | The stock cloud driver alongside (D20) | O | §7 |
+| K19 | Which schedule | A | §6.1 |
+| K20 | The current event replayed on connect | A | §6.2, §4.7 E11 |
+| K21 | Hold and the manual override | O (Q11) | §6.2 |
+| K22 | Presets edited, renamed, deleted while active | A | §6.2 |
+| K23 | A sensor set in a preset | O | §6.2 |
+| K24 | Preset setpoints in both scales | A | §6.2 |
+| K25 | Fahrenheit outside, Celsius inside | A | §6.2 |
+| K26 | A scale change | F at Control4; A from the wall | §6.1, §6.2, §4.7 E2 |
+| K27 | Limits and resolution | A | §6.1, §4.7 E1 |
+| K28 | Auto and the deadband | A | §4.7 E10, §6.1 |
+| K29 | Modes, off, single setpoint | A | §6.1 |
+| K30 | Current temperature and its storms | A | §6 |
+| K31 | Feedback loop through our own proxy | A | §5.1 SG12 |
+| K32 | Humidity binding | A | §6.1 |
+| K33 | Offline in Navigator | A | §6.2 |
+| K34 | Remote sensor as averaging on or off | O | §6.1 |
+| K35 | Extras | F in v1 | §6.1 |
+| K36 | Programming and legacy commands | A | §6.3 |
+| K37 | Siri through Home Connect and Homebridge | unverified | §6 K6 |
+| K38 | The binding route | A | §6.1, §5.1 SG14 |
+| K39 | A steady room looks stale | A | §5.1 SG6 |
+| K40 | The variable-watch route | A; O scale | §5.1 SG3, SG13 |
+| K41 | A source deleted, replaced or renamed | A; O; F | §5.1 SG15 |
+| K42 | A source in the other scale | A | §5.1 SG2 |
+| K43 | Persisted state lost | A; O | §4.7 E6 |
+| K44 | Persisted state from another build | A | §4.7 E6 |
+| K45 | Timers across a long stall | A | §4.7 E9 |
+| K46 | Clock jumps | A | §4.7 E9 |
+| K47 | Eight slots of properties | A | §6.3 |
+| K48 | The frozen surface | A | §6.1 |
+
+### The sensor sources ([`edge-cases-sensors.md`](edge-cases-sensors.md))
+
+| Row | Case | Decided as | Carried by |
+|---|---|---|---|
+| S1 | Text, empty, "unknown", missing | A | §5.1 SG1 |
+| S2 | Sentinels: 0, −500.2, 100 °C / 212 °F | A | §5.1 SG2 |
+| S3 | Wrong scale: °F taken as °C, or the reverse | A; O scale | §5.1 SG3 |
+| S4 | Tenths and other factors | O; A | §5.1 SG3, SG4 |
+| S5 | Absurd but in range, negative, or far from everything | A; O | §5.1 SG4, SG5 |
+| S6 | The wrong variable or connection is watched | O; F | §5.1 SG3, SG15 |
+| S7 | Coarse quantization of the source | none | §5.1 (closing note) |
+| S8 | A value that stops changing: stale or a steady room? | A | §5.1 SG6 |
+| S9 | The cloud returns the last value as if fresh | A; O | §5.1 SG6, SG7 |
+| S10 | A stuck reading | O | §5.1 SG7 |
+| S11 | Slow cloud: old readings beside a fresh thermostat reading | study | §5.1 (closing note) |
+| S12 | Cloud out, rate-limited, or authorization lost | A; O | §5.1 SG8 |
+| S13 | Driver or Director restart: a value with no age | A | §5.1 SG13 |
+| S14 | Binding status, timestamps and the clock | A | §5.1 SG14 |
+| S15 | Recovery after a long outage: the first sample is the whole gap | A | §4.7 E5, SG9 |
+| S16 | A sensor at the edge of range flapping in and out | A | §5.1 SG8 |
+| S17 | Battery slow death | O | §5.1 SG7, SG19 |
+| S18 | Battery replaced, sensor calibrating | A | §5.1 SG1, SG2, SG8 |
+| S19 | Sensor moved to another room | O | §5.1 SG19 |
+| S20 | Removed from its ecobee | O | §5.1 SG6, SG19 |
+| S21 | Re-paired or renamed | F; O | §5.1 SG15, SG19 |
+| S22 | Source driver updated, replaced or deleted in Composer | A; F | §5.1 SG15 |
+| S23 | The sensors' own ecobee (downstairs) offline, rebooting or without power | A | §5.1 SG6, SG14 |
+| S24 | The downstairs ecobee's own settings change what the sensors report | O (setup guide) | §5.1 SG18, §5.1 (closing note) |
+| S25 | Upstairs sensors out of reach of the downstairs ecobee (Q4) | O (Q4) | §5.1 SG8 |
+| S26 | Direct sun on one sensor | O | §5.1 SG5, SG17 |
+| S27 | A supply register, lamp or TV beside a sensor | O | §5.1 SG19 |
+| S28 | Exterior wall, open window, door to outside | none | §5.1 (closing note) |
+| S29 | A room the equipment cannot reach (closed damper or door) | O; F | §5.1 SG17 |
+| S30 | Stratification, heating against cooling, auto | study | §5.1 (closing note) |
+| S31 | A constant bias between sensor models and the thermostat | O | §5.1 SG17, SG18 |
+| S32 | The thermostat's own reading is the wrong one | as written | §5 |
+| S33 | The same source in two slots | A | §5.1 SG12 |
+| S34 | Weights of zero, all zero, negative or fractional | A (a contract fix) | §5, SG11 |
+| S35 | One sensor against eight | O | §5.1 SG10 |
+| S36 | A source that is not a room: this driver, the stock Daikin driver, the ecobee's own reading | A; O | §5.1 SG12 |
+| S37 | A room leaves the zone (the attic gets its own unit) | F | §5.1 (closing note) |
+| S38 | Night against day use; a preset changes the sensor set | A | §4.7 E5, SG9 |
+| S39 | Occupancy that never clears (pets, a fan, a stuck flag) | O | §5.1 SG16 |
+| S40 | Occupancy that never sets | O | §5.1 SG16 |
+| S41 | Occupancy that flaps | A | §5.1 SG16 |
+| S42 | "Only occupied": a person walks between rooms | O | §4.7 E5, SG9 |
+| S43 | Occupancy source stale, or occupied while the temperature is stale | A | §5.1 SG16 |
+| S44 | Every sensor gone | as written | §5 |
