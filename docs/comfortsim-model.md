@@ -605,6 +605,40 @@ Breaks with every family on, trials, no draw to every family: measured I13 13 to
 
 **For the design review (G1).** Z2 sharpens the question of the stuck exclusion's default. A bound source is asked at `S / 2`, and a source that answers with its last value keeps a dead sensor fresh for ever. So `S` protects only against a source that stops answering; a dead sensor behind a source that still answers is caught by the stuck detector alone, and with the exclusion off it is only flagged.
 
+### 8.13 Stage B sixth run: the write sent twice, built and measured (2026-12-19, #15)
+
+§8.12's answers are in both models. Two mutations cover Z3, each with a forced trial (a write lag of 90 s against `G` of 60, and another writer between the two landings): without the kept copy I7 trips in 214 of 256 trials, and without the `dirty` of a late landing I5 trips in 94. 38 of 38 mutations trip. Parity on the CPU (74 trials of 3 h, 17,021 events; the 39 forced trials) and on the GPU with every draw family on (39 trials of 1 h), no difference. The suite passes (12 tests, 222 s, the builder's run; no test changed).
+
+60,000 trials of 24 h, `origin` `both`, sensors on, no draw family, trials with at least one break (in brackets: the run of §8.11):
+
+| | measured (41,931) | measured without `persist_lag` (35,725) | wide (18,069) | no world (14,241) |
+|---|--:|--:|--:|--:|
+| I1, I3, I4, I8, I12, I14 | 0 | 0 | 0 | 0 |
+| I2 | 24 (24) | 4 (4) | 49 (60) | 4 (4) |
+| I5 | 19 (36) | 3 (17) | 43 (52) | 3 (6) |
+| I6 | 144 (153) | 32 (40) | 155 (202) | 16 (26) |
+| I7 | 11 (11) | 0 (0) | 230 (344) | 18 (48) |
+| I9 | 545 (560) | 52 (66) | 469 (478) | 16 (16) |
+| I10 | 25 (25) | 0 (0) | 9 (9) | 0 |
+| I11 | 0 | 0 | 2 (2) | 0 |
+| I13 | 3 (35) | 3 (27) | 1 (13) | 0 (1) |
+
+**What Z3 bought.** A write is falsely judged lost in 4,585 of the wide trials and in no measured trial (the measured thermostat takes a write at once). In those wide trials I7 falls from 242 to 128; in the other wide trials it stays at 102. The dead-sensor breaks are almost gone with the judge following the rules it judges (Z1, Z2): 3 measured trials and 1 wide trial are left.
+
+With every draw family on (20,000 trials of 24 h, no draw to every family): measured I13 2 to 2, wide 0 to 0; I5 in the trials with the cloud out for days 2 to 5; wide I7 70 to 83. The comfort number is as in §8.12.
+
+**The reference's sensor world on its own hash sites.** Run alone, the reference now draws its per-tick noise from its own sites. Against the port's 2,000 trials of 24 h with every family on: on 2,000 other trials, an independent sample, the comfort number is 27.86 against 27.14 on measured (difference 0.72, twice the standard error 1.96) and 27.05 against 25.85 on wide (1.20, 2.43); on the same trials 27.20 against 27.14 and 25.65 against 25.85. I12 and I13 are 0 or nearly 0 on both sides, so the comparison has no power on those rates; the judges themselves are compared exactly by the parity runs, which is the stronger check, so no enriched comparison is planned (AA4).
+
+**Traces**, whole trials with the chain printed at every poll:
+
+| # | What the trace showed | Answer |
+|---|---|---|
+| AA1 | A write sent to a thermostat that was then replaced landed on the new unit and read as a manual change. | World. A write in flight to the old unit cannot reach the new one; the `replace` world drops it. |
+| AA2 | Under `persist_lag` on a slow thermostat: the driver sent an offset write, restarted on state from before it, and the write landed at the second poll after the start. The fresh-start rule had ended at the first poll, so it read as a manual change. | Inherent to `persist_lag`, counted apart from the next run (`pl_mc_late`). It needs a slow thermostat and lagging state together: the measured thermostat takes a write at once, and whether persisted state can lag is a controller check (#16). If it can, the option is to keep the fresh-start rule for `G` after a start. |
+| AA3 | After a start with the state lost, the judge started the stuck clock at the start; the manager starts it at the slot's first report, which in two trials came hours later. | Judge, and design I13 now says "at the slot's first report after that start". |
+
+Not traced: the one wide I13 trial, and the measured trials left without `persist_lag` (I6 32, I9 52, I2 4, I5 3, I13 3 of 35,725), which go to the study's `origin` table and to the next run's traces.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
