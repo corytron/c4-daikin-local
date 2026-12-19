@@ -10,6 +10,8 @@ comfortsim is a GPU Monte Carlo of [`design.md`](design.md) §4 (the comfort eng
 
 ## 1. The pieces
 
+**2026-12-19 (design D29): the reference model is retired.** The owner trusts the GPU model from here on. The table and the runner modes below describe the two-model setup that produced §8; of them, the reference, `--ref-parity`, `--trace` and the reference-written traces are no longer used, and the Lua fixture comes from what the GPU model records.
+
 | Piece | File | What it does |
 |---|---|---|
 | Reference model | `gpu_toolkit/comfortsim_ref.py` | Plain scalar Python, one trial at a time, written from `design.md` §4 and this page. Readable above all. It is the judge: it runs the engine of §4, the world of §3 and the invariants of §5. |
