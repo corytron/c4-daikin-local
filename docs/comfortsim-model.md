@@ -229,6 +229,43 @@ Two findings that only the measured thermostat shows:
 
 Assumed where §3.2.1 was open, until measured: limits are checked on the value in tenths; a push goes to the nearest whole °F that keeps the gap; a press or push past a limit is refused; other writers follow the API's rules; "too many requests" right after a write is not modelled apart from the 0 to 2% of polls.
 
+### 8.3 Revision 2, stage A, first run (2026-12-18, #15)
+
+Design §4 as merged that day, in both models, with eleven of §9.1's worlds (`refuse_writes`, `reboot_sentinel`, `power_cut`, `persist_lag`, `restore`, `state_lost`, `auto_targets`, `stall`, `clock_jump`, `replay`, `replace`); not yet `second_engine`, `unit_flip`, `aux_stage`. Parity holds (24 trials of 6 h with every world and mutation on: 11,888 events, no difference). 23 of 23 mutations trip in the mutation run, three of them weakly (`chain_not_persisted`, `round_after_clamp`, `wall_clock`); the suite's own test of `round_after_clamp` fails, because its world is too rare (its trials need a limit off the grid). A clean run of 150,000 trials of 24 h, trials with at least one break, beside revision 1 (§8.2); about half of revision 2's trials carry a new world, so the rows are not like for like:
+
+| | rev 2 measured | rev 2 wide | rev 1 measured | rev 1 wide |
+|---|--:|--:|--:|--:|
+| I1 | 0 | 0 | 708 | 620 |
+| I2 | 3,077 | 3,514 | 4,279 | 7,671 |
+| I3 | 89 | 59 | 15,979 | 9,154 |
+| I4 | 0 | 0 | 0 | 0 |
+| I5 | 1,852 | 2,802 | 1,962 | 2,722 |
+| I6 | 4,149 | 6,162 | 5,645 | 9,552 |
+| I7 | 2,918 | 11,180 | 11 | 19,548 |
+| I8 | 31 | 8 | 9 | 65 |
+| I9 | 11,268 | 13,653 | 4,885 | 17,974 |
+| I10 | 8,388 | 3,512 | 0 | 141 |
+| I11 | 15 | 92 | | |
+| I12 | 0 | 0 | | |
+| I14 | 0 | 0 | | |
+
+What holds: the limits (I1), the pacing (I3, all that is left is one world), no write while unsynced (I4), implausible polls (I12), the step limits (I14). What does not, each traced to a rule with a minimal trial (the toolkit's results file has them), and what the contract did about it the same day:
+
+| # | Finding | Breaks | Design §4 now |
+|---|---|---|---|
+| R1 | State lost and the mirror "too old": the first poll takes the shifted setpoints as the targets. The mirror's age was the time since the last target change, which says nothing | I10 (11,757 of 11,900), I9, I2 | The mirror has no age. On doubtful state the targets are kept when the thermostat's setpoints are within the clamp of them, and the offset is rebuilt (E6, poll step 2) |
+| R2 | `saved_at` moved only on a change, so an engine that ran quietly for six hours started "from old state", dropped its chain, and read its own last write as a manual change | I7 | `saved_at` is refreshed hourly; a start on old state never reports a manual change (E6) |
+| R3 | A start without persisted state left the pacing unset | I3 (all 148) | `start` sets `last_offset_write` in every case |
+| R4 | Persist lag: a wall change adopted and then lost from disk comes back as "origin unknown" when small (the targets stay wrong), or as a second manual change when large (right, and counted against I7 by the judge) | I9, I7 | The trade E6 states; the judge no longer counts the second report; the next run counts each outcome |
+| R5 | A failed write and a wall press in one poll tie on the base; the newest entry won, and a press on heat was booked on cool | I6, I9 | On a tie, the candidate whose difference lies on the setpoint the mode uses goes first |
+| R6 | While the thermostat refuses writes, the fail-safe cannot write the offset away | I5 | The world's doing; I5 now reads "taking writes" |
+| R7 | A new pick cleared the refusal count and the judge did not | I11 | A new pick starts I11's count |
+| R8 | The wide profile's thermostat keeps the gap in every mode and pushes the other setpoint (revision 1's F1) | I7 on wide (about 80%) | On the wire the gap is kept in every mode: outside auto the setpoint the mode does not use gives way (E13) |
+
+The 18 places where the text was open or contradictory are answered in design §4.4 (the same pull request): the first poll syncs too; a refusal starts its own count; `req_mode` ends only with its own entry; when a suspension's six hours are counted; a mode changed by someone else sends the setpoints again.
+
+Not traced yet: the breaks in trials with no world at all (2,096 trials: I2 11, I5 24, I6 26, I7 35, I9 54), which matter most; I8; the wide profile's I11. Not exercised by any world: the suspension and `resume`, `return_to_targets`, `take_targets`.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
