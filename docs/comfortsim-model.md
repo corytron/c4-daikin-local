@@ -234,7 +234,7 @@ Assumed where §3.2.1 was open, until measured: limits are checked on the value 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
 
 - **Stage A, the engine**: design §4 in the reference and the port (the chain, `fit`, the tenths grid, `bad_poll`, `write_refused`, the back-off, the step limits, the start rules, the suspension), the judge for I1 to I12 and I14, the engine's worlds of §9.1 and the engine's mutations of §9.3. The trace format of §4 gains the new events and state with it.
-- **Stage B, the sensors**: design §5.1 as exact text first, then the sensor draws, I13 and the sensor mutations.
+- **Stage B, the sensors**: design §5.2 (the safeguards of §5.1 as exact text) in both models, then the sensor draws, I13 and the sensor mutations.
 
 The study (§7) runs on the result. Names are fixed here so the three documents, the model and the fixture use the same ones.
 
