@@ -1,0 +1,531 @@
+-- Smarter Daikin One Thermostat: the thermostat proxy translation (docs/design.md sections 6, 6.1, 6.3; K9, K13,
+-- K26 to K30, K32, K33, K36).
+-- Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0.
+--
+-- Pure: no C4 call here. `send(command, params, allow_empty)` is C4:SendToProxy(5001, command, params, "NOTIFY")
+-- in the driver and a recorder in the specs. Two directions:
+--
+--   * In: the proxy's commands (ReceivedFromProxy on 5001) become the core's calls, with the unit conversion at
+--     this edge: Navigator and programming speak the proxy's scale, the core speaks hundredths of a degree C (cC).
+--   * Out: the core's `ui` calls become proxy notifications, each sent only when what Navigator would show changed,
+--     and all of them again when the proxy asks (QUERY_SETTINGS) or the driver starts (K9, K13).
+--
+-- Every proxy name used here is in Snap One's thermostat proxy guide (~/c4-tools/reference/
+-- docs-driverworks-proxyprotocol-tstat/source/includes/, "TS" below): notifications TS 120/, dynamic capabilities
+-- TS 120/_90-DYNAMIC_CAPABILITIES_CHANGED.md and TS 125/, commands TS 130/. The file is named at each use.
+--
+--   local p = proxy.new({ send = fn(command, params, allow_empty), log = fn(level, text) })
+--   p.ui                    the core's env.ui (each method works called with . or :)
+--   p:attach(app)           the core; until then commands are logged and dropped
+--   p:received(cmd, params) a command from the proxy; true when it was this module's
+--   p:refresh()             send everything held again (late init, QUERY_SETTINGS)
+
+local proxy = {}
+
+-- Daikin modes (design 4.1) and the proxy's names for them (TS 120/_200-HVAC_MODE_CHANGED.md names "Emergency").
+proxy.MODE_NAMES = { [0] = "Off", [1] = "Heat", [2] = "Cool", [3] = "Auto", [4] = "Emergency" }
+local MODE_BY_NAME = { off = 0, heat = 1, cool = 2, auto = 3, emergency = 4, ["emergency heat"] = 4 }
+
+-- Daikin fan values (T36: auto, on, circulate) and the names TS 120/_10-ALLOWED_FAN_MODES_CHANGED.md lists.
+proxy.FAN_NAMES = { [0] = "Auto", [1] = "On", [2] = "Circulate" }
+local FAN_BY_NAME = { auto = 0, on = 1, circulate = 2 }
+proxy.FAN_MODES = "Auto,On,Circulate"
+
+-- Daikin's `state` 1 to 8 mapped once (design 6.1 "States and fan"). Must match <hvac_states> in driver.xml (a static
+-- capability, TS 100). 2 is overcool for dehumidification, shown as cooling (T32); 4 with the fan alone (design 2.1);
+-- 6 and 7 are the waiting states, shown idle (T33); 8 is auxiliary heat (T31). Rows 1, 3 and 5 follow the order the
+-- open-source clients cited in T33 use (1 cool, 3 heat, 5 idle) and are to be checked against Daikin's Local API page
+-- (local/proxy-build-notes.md). Anything else, 0 included, is Unknown (T35).
+proxy.STATE_NAMES = {
+	[1] = "Cool", [2] = "Cool", [3] = "Heat", [4] = "Fan", [5] = "Idle", [6] = "Idle", [7] = "Idle", [8] = "Aux Heat",
+}
+proxy.HVAC_STATES = "Off,Heat,Cool,Aux Heat,Fan,Idle,Dehumidify,Unknown"
+
+-- Resolutions until P3 / P15 say otherwise (design 6.1 "Sent at run time").
+proxy.RESOLUTION_F, proxy.RESOLUTION_C = 1, 0.5
+local STEP_C = 50 -- cC of one 0.5 °C step
+
+local floor = math.floor
+
+-- Conversions (design 4.1) --------------------------------------------------------------------------------------
+
+-- A whole °F in the tenths of a degree C the thermostat holds: c(F) of design 4.1.
+function proxy.c_of_f(f)
+	local whole = floor(f + 0.5)
+	if math.abs(f - whole) < 0.01 then
+		return floor(((whole - 32) * 100 + 9) / 18) * 10
+	end
+	-- Not a whole degree (programming may send one): the nearest cC.
+	return floor((f - 32) * 500 / 9 + 0.5)
+end
+
+-- The whole °F a cC value shows as: F(v) of design 4.1.
+function proxy.f_of_c(cc)
+	return floor((cc * 9 + 16250) / 500)
+end
+
+-- A Celsius number as given (text or number) to cC, round half up (design 4.1's edge rule).
+function proxy.cc_of_c(c)
+	return floor(c * 100 + 0.5)
+end
+
+-- Limits inward on each scale (K27): the whole °F whose grid point lies at or inside the limit, the whole °C
+-- rounded inward.
+function proxy.f_inward(cc, upper)
+	local f = proxy.f_of_c(cc)
+	if upper then
+		while proxy.c_of_f(f) > cc do f = f - 1 end
+		while proxy.c_of_f(f + 1) <= cc do f = f + 1 end
+	else
+		while proxy.c_of_f(f) < cc do f = f + 1 end
+		while proxy.c_of_f(f - 1) >= cc do f = f - 1 end
+	end
+	return f
+end
+
+function proxy.c_inward(cc, upper)
+	if upper then return floor(cc / 100) end
+	return -floor(-cc / 100)
+end
+
+-- Deadbands rounded up (K28): integers on each scale (TS 120/_90 types them INT).
+function proxy.deadband_c(cc) return floor((cc + 99) / 100) end
+function proxy.deadband_f(cc) return floor((cc * 9 + 499) / 500) end
+
+local function num_text(x)
+	if x == floor(x) then return string.format("%d", x) end
+	return (string.format("%.2f", x):gsub("0+$", ""):gsub("%.$", ""))
+end
+
+-- The object -----------------------------------------------------------------------------------------------------
+
+local P = {}
+P.__index = P
+
+function proxy.new(opts)
+	opts = opts or {}
+	local self = setmetatable({
+		_send = opts.send or function() end,
+		_log = opts.log or function() end,
+		app = nil,
+		held = {},       -- what the core last told us, in its units
+		sent = {},       -- what Navigator was last sent, by key, as text
+		unknown_logged = {},
+	}, P)
+	self.ui = self:make_ui()
+	return self
+end
+
+function P:say(level, fmt, ...)
+	local ok, text = pcall(string.format, fmt, ...)
+	pcall(self._log, level, ok and text or fmt)
+end
+
+function P:attach(app)
+	self.app = app
+end
+
+-- Send `command` unless what it carries under `key` was the last thing sent under that key.
+function P:notify(key, value, command, params, allow_empty)
+	if self.sent[key] == value then return false end
+	self.sent[key] = value
+	local ok, err = pcall(self._send, command, params, allow_empty)
+	if not ok then self:say("error", "SendToProxy %s failed: %s", command, tostring(err)) end
+	return true
+end
+
+-- One DYNAMIC_CAPABILITIES_CHANGED with the parameters that changed (TS 120/_90).
+function P:caps(params)
+	local out, any = {}, false
+	for name, value in pairs(params) do
+		local text = type(value) == "boolean" and tostring(value) or num_text(value)
+		if self.sent["cap:" .. name] ~= text then
+			self.sent["cap:" .. name] = text
+			out[name] = text
+			any = true
+		end
+	end
+	if any then
+		local ok, err = pcall(self._send, "DYNAMIC_CAPABILITIES_CHANGED", out)
+		if not ok then self:say("error", "SendToProxy DYNAMIC_CAPABILITIES_CHANGED failed: %s", tostring(err)) end
+	end
+end
+
+-- The proxy's scale: "F" or "C" (nil before the first poll: Fahrenheit is assumed for reading commands).
+function P:scale()
+	return self.held.units == 1 and "C" or "F"
+end
+
+local function scale_word(s) return s == "C" and "CELSIUS" or "FAHRENHEIT" end
+
+-- A cC value as the proxy's scale shows it.
+function P:shown(cc, for_temperature)
+	if self:scale() == "F" then return num_text(proxy.f_of_c(cc)) end
+	if for_temperature then return num_text(floor((2 * cc + STEP_C) / (2 * STEP_C)) * STEP_C / 100) end
+	return num_text(cc / 100)
+end
+
+-- Out: the core's ui -------------------------------------------------------------------------------------------
+
+function P:send_scale()
+	self:notify("scale", self:scale(), "SCALE_CHANGED", { SCALE = scale_word(self:scale()) }) -- TS 120/_270
+end
+
+function P:send_temperature()
+	local cc = self.held.temperature
+	if cc == nil then return end
+	local text = self:shown(cc, true)
+	self:notify("temperature", self:scale() .. text, "TEMPERATURE_CHANGED", -- TS 120/_340
+		{ TEMPERATURE = text, SCALE = scale_word(self:scale()) })
+end
+
+function P:send_setpoints()
+	local h, c = self.held.heat, self.held.cool
+	if h ~= nil then
+		local text = self:shown(h)
+		self:notify("heat", self:scale() .. text, "HEAT_SETPOINT_CHANGED", -- TS 120/_140
+			{ SETPOINT = text, SCALE = scale_word(self:scale()) })
+	end
+	if c ~= nil then
+		local text = self:shown(c)
+		self:notify("cool", self:scale() .. text, "COOL_SETPOINT_CHANGED", -- TS 120/_70
+			{ SETPOINT = text, SCALE = scale_word(self:scale()) })
+	end
+end
+
+function P:send_mode()
+	local name = proxy.MODE_NAMES[self.held.mode]
+	if name then self:notify("mode", name, "HVAC_MODE_CHANGED", { MODE = name }) end -- TS 120/_200
+end
+
+function P:send_modes()
+	local list = self.held.modes
+	if type(list) ~= "table" then return end
+	local names, has = {}, {}
+	for _, m in ipairs(list) do
+		local name = proxy.MODE_NAMES[tonumber(m)]
+		if name and not has[tonumber(m)] then
+			has[tonumber(m)] = true
+			names[#names + 1] = name
+		end
+	end
+	local text = table.concat(names, ",")
+	self:notify("modes", text, "ALLOWED_HVAC_MODES_CHANGED", { -- TS 120/_40
+		MODES = text,
+		CAN_HEAT = tostring(has[1] or has[4] or false),
+		CAN_COOL = tostring(has[2] or false),
+		CAN_AUTO = tostring(has[3] or false),
+	})
+end
+
+function P:send_state()
+	local s = self.held.state
+	if s == nil then return end
+	local name = proxy.STATE_NAMES[s]
+	if not name then
+		name = "Unknown"
+		if not self.unknown_logged[tostring(s)] then
+			self.unknown_logged[tostring(s)] = true
+			self:say("warn", "thermostat state %s is not in the list 1 to 8: shown as Unknown (T35)", tostring(s))
+		end
+	end
+	self:notify("state", name, "HVAC_STATE_CHANGED", { STATE = name }) -- TS 120/_210
+end
+
+function P:send_fan()
+	self:notify("fan_modes", proxy.FAN_MODES, "ALLOWED_FAN_MODES_CHANGED", { MODES = proxy.FAN_MODES }) -- TS 120/_10
+	local name = proxy.FAN_NAMES[self.held.fan]
+	if name then self:notify("fan", name, "FAN_MODE_CHANGED", { MODE = name }) end -- TS 120/_120
+end
+
+function P:send_humidity()
+	local h = self.held.humidity
+	if h == nil then return end
+	-- On with the first value, never off again (K32): HAS_HUMIDITY adds the proxy's binding 3 (TS 110/_1).
+	self:caps({ HAS_HUMIDITY = true })
+	local v = floor(h + 0.5)
+	if v < 0 then v = 0 elseif v > 100 then v = 100 end
+	self:notify("humidity", v, "HUMIDITY_CHANGED", { HUMIDITY = tostring(v) }) -- TS 120/_170
+end
+
+function P:send_online()
+	local on = self.held.online and true or false -- false from load until the core says otherwise (K10, K33)
+	self:notify("online", on, "CONNECTION", { CONNECTED = tostring(on) }) -- TS 120/_60
+end
+
+function P:send_message()
+	local text = self.held.message or ""
+	self:notify("message", text, "MESSAGE_CHANGED", { MESSAGE = text }, true) -- TS 120/_230
+end
+
+-- The run-time capabilities (design 6.1 "Sent at run time"; TS 120/_90 and TS 125/).
+function P:send_caps()
+	local caps = {
+		CAN_CHANGE_SCALE = false, -- K26, TS 125/_15
+		HEAT_SETPOINT_RESOLUTION_F = proxy.RESOLUTION_F, HEAT_SETPOINT_RESOLUTION_C = proxy.RESOLUTION_C,
+		COOL_SETPOINT_RESOLUTION_F = proxy.RESOLUTION_F, COOL_SETPOINT_RESOLUTION_C = proxy.RESOLUTION_C,
+		TEMPERATURE_RESOLUTION_F = proxy.RESOLUTION_F, TEMPERATURE_RESOLUTION_C = proxy.RESOLUTION_C,
+	}
+	local l = self.held.limits
+	if l then
+		caps.HEAT_SETPOINT_MIN_F, caps.HEAT_SETPOINT_MAX_F = proxy.f_inward(l[1], false), proxy.f_inward(l[2], true)
+		caps.COOL_SETPOINT_MIN_F, caps.COOL_SETPOINT_MAX_F = proxy.f_inward(l[3], false), proxy.f_inward(l[4], true)
+		caps.HEAT_SETPOINT_MIN_C, caps.HEAT_SETPOINT_MAX_C = proxy.c_inward(l[1], false), proxy.c_inward(l[2], true)
+		caps.COOL_SETPOINT_MIN_C, caps.COOL_SETPOINT_MAX_C = proxy.c_inward(l[3], false), proxy.c_inward(l[4], true)
+	end
+	local d = self.held.delta
+	if d then
+		caps.HEATCOOL_SETPOINTS_DEADBAND_C = proxy.deadband_c(d)
+		caps.HEATCOOL_SETPOINTS_DEADBAND_F = proxy.deadband_f(d)
+	end
+	self:caps(caps)
+end
+
+-- Everything again, in the order K9 asks: capabilities first, then state. Idempotent.
+function P:refresh()
+	self.sent = {}
+	self:send_caps()
+	self:send_scale()
+	self:send_modes()
+	self:send_fan()
+	self:send_mode()
+	self:send_setpoints()
+	self:send_temperature()
+	self:send_state()
+	self:send_humidity()
+	self:send_message()
+	self:send_online()
+end
+
+-- The ui table the core calls. Each method accepts being called as ui.m(x) or ui:m(x).
+function P:make_ui()
+	local me = self
+	local ui = {}
+	local function method(fn)
+		return function(first, ...)
+			if first == ui then return fn(...) end
+			return fn(first, ...)
+		end
+	end
+	ui.temperature = method(function(cc)
+		if cc == nil then return end -- the last value stays shown (design 4.7 E3); offline is CONNECTION's
+		me.held.temperature = tonumber(cc)
+		me:send_temperature()
+	end)
+	ui.setpoints = method(function(h, c)
+		me.held.heat, me.held.cool = tonumber(h) or me.held.heat, tonumber(c) or me.held.cool
+		me:send_setpoints()
+	end)
+	ui.mode = method(function(m)
+		me.held.mode = tonumber(m)
+		if proxy.MODE_NAMES[me.held.mode] == nil then
+			me:say("warn", "mode %s has no Control4 name; not shown", tostring(m))
+		end
+		me:send_mode()
+	end)
+	ui.modes = method(function(list)
+		if type(list) ~= "table" then return end
+		me.held.modes = list
+		me:send_modes()
+	end)
+	ui.state = method(function(s)
+		me.held.state = tonumber(s) or s
+		me:send_state()
+	end)
+	ui.fan = method(function(f)
+		me.held.fan = tonumber(f)
+		me:send_fan()
+	end)
+	ui.humidity = method(function(h)
+		if tonumber(h) == nil then return end
+		me.held.humidity = tonumber(h)
+		me:send_humidity()
+	end)
+	ui.online = method(function(on)
+		me.held.online = on and true or false
+		me:send_online()
+	end)
+	ui.limits = method(function(hmin, hmax, cmin, cmax)
+		hmin, hmax, cmin, cmax = tonumber(hmin), tonumber(hmax), tonumber(cmin), tonumber(cmax)
+		if not (hmin and hmax and cmin and cmax) then return end
+		me.held.limits = { hmin, hmax, cmin, cmax }
+		me:send_caps()
+	end)
+	ui.delta = method(function(cc)
+		if tonumber(cc) == nil then return end
+		me.held.delta = tonumber(cc)
+		me:send_caps()
+	end)
+	ui.units = method(function(u)
+		u = tonumber(u)
+		if u ~= 0 and u ~= 1 then return end
+		me.held.units = u
+		me:send_scale()
+		-- What Navigator shows changes with the scale: the shown values are keyed by scale, so these resend.
+		me:send_setpoints()
+		me:send_temperature()
+	end)
+	ui.message = method(function(text)
+		me.held.message = text and tostring(text) or nil
+		me:send_message()
+	end)
+	-- Not in the brief's interface (local/proxy-interface-needs.md): the averaging switch shown as the proxy's
+	-- remote sensor in use (K34; TS 120/_265-REMOTE_SENSOR_CHANGED.md).
+	ui.averaging = method(function(on)
+		me:notify("remote_sensor", on and true or false, "REMOTE_SENSOR_CHANGED", { IN_USE = tostring(on and true) })
+	end)
+	return ui
+end
+
+-- In: the proxy's commands --------------------------------------------------------------------------------------
+
+-- A setpoint command's value in cC, read in the proxy's scale first (design 6.2 "Scales"; TS 130/_200 and _190:
+-- FAHRENHEIT and CELSIUS are always sent as decimal strings, SETPOINT in the current scale, KELVIN in tenths).
+function P:value_cc(params)
+	local f, c = tonumber(params.FAHRENHEIT), tonumber(params.CELSIUS)
+	if self:scale() == "F" and f then return proxy.c_of_f(f) end
+	if self:scale() == "C" and c then return proxy.cc_of_c(c) end
+	if f then return proxy.c_of_f(f) end
+	if c then return proxy.cc_of_c(c) end
+	local s = tonumber(params.SETPOINT)
+	if s then
+		if self:scale() == "F" then return proxy.c_of_f(s) end
+		return proxy.cc_of_c(s)
+	end
+	local k = tonumber(params.KELVIN)
+	if k then return proxy.cc_of_c(k / 10 - 273.15) end
+	return nil
+end
+
+function P:call(name, ...)
+	local app = self.app
+	if not app or type(app[name]) ~= "function" then
+		self:say("warn", "no core to take %s; dropped", name)
+		return
+	end
+	local ok, err = pcall(app[name], app, ...)
+	if not ok then self:say("error", "core %s failed: %s", name, tostring(err)) end
+end
+
+-- One step of the proxy's resolution from a target (INC_/DEC_SETPOINT_*, TS 130/_60, _20, _50, _10).
+function P:stepped(cc, dir)
+	if cc == nil then return nil end
+	if self:scale() == "F" then return proxy.c_of_f(proxy.f_of_c(cc) + dir) end
+	return cc + dir * STEP_C
+end
+
+-- The setpoint a single-setpoint command means in the current mode (TS 130/_210): heat in heat and emergency heat,
+-- cool in cool; nothing in auto or off.
+function P:single_side()
+	local m = self.held.mode
+	if m == 1 or m == 4 then return "heat" end
+	if m == 2 then return "cool" end
+	return nil
+end
+
+function P:target(side, cc)
+	if cc == nil then
+		self:say("warn", "setpoint command without a value; ignored")
+		return
+	end
+	if side == "heat" then self:call("user_target", cc, nil) else self:call("user_target", nil, cc) end
+end
+
+function P:set_mode(params)
+	local name = tostring(params.MODE or ""):lower()
+	local m = MODE_BY_NAME[name]
+	local allowed = m ~= nil
+	if allowed and type(self.held.modes) == "table" then
+		allowed = false
+		for _, x in ipairs(self.held.modes) do
+			if tonumber(x) == m then allowed = true end
+		end
+	end
+	if not allowed then
+		-- Refused locally (design 6.1): Navigator is told the mode in force again.
+		self:say("warn", "mode %s is not one the thermostat lists; refused", tostring(params.MODE))
+		self.sent.mode = nil
+		self:send_mode()
+		return
+	end
+	self:call("set_mode", m)
+end
+
+function P:set_fan(params)
+	local f = FAN_BY_NAME[tostring(params.MODE or ""):lower()]
+	if f == nil then
+		self:say("warn", "fan mode %s is unknown; refused", tostring(params.MODE))
+		self.sent.fan = nil
+		self:send_fan()
+		return
+	end
+	self:call("set_fan", f)
+end
+
+local HANDLERS = {}
+
+HANDLERS.SET_SETPOINT_HEAT = function(self, params) self:target("heat", self:value_cc(params)) end -- TS 130/_200
+HANDLERS.SET_SETPOINT_COOL = function(self, params) self:target("cool", self:value_cc(params)) end -- TS 130/_190
+HANDLERS.SET_SETPOINT_SINGLE = function(self, params) -- TS 130/_210
+	local side = self:single_side()
+	if not side then
+		self:say("warn", "single setpoint in a mode with two (or none); ignored")
+		return
+	end
+	self:target(side, self:value_cc(params))
+end
+HANDLERS.INC_SETPOINT_HEAT = function(self) self:target("heat", self:stepped(self.held.heat, 1)) end
+HANDLERS.DEC_SETPOINT_HEAT = function(self) self:target("heat", self:stepped(self.held.heat, -1)) end
+HANDLERS.INC_SETPOINT_COOL = function(self) self:target("cool", self:stepped(self.held.cool, 1)) end
+HANDLERS.DEC_SETPOINT_COOL = function(self) self:target("cool", self:stepped(self.held.cool, -1)) end
+local function single_step(dir)
+	return function(self)
+		local side = self:single_side()
+		if not side then return end
+		self:target(side, self:stepped(self.held[side], dir))
+	end
+end
+HANDLERS.INC_SETPOINT_SINGLE = single_step(1)  -- TS 130/_70
+HANDLERS.DEC_SETPOINT_SINGLE = single_step(-1) -- TS 130/_30
+HANDLERS.SET_MODE_HVAC = P.set_mode -- TS 130/_184
+HANDLERS.SET_HVAC_MODE = P.set_mode -- legacy, TS 130/_178 (K36)
+HANDLERS.SET_MODE_FAN = P.set_fan   -- TS 130/_181
+HANDLERS.SET_FAN_MODE = P.set_fan   -- legacy, TS 130/_178
+local function hold(self) -- TS 130/_182, _178: hold arrives with presets (design 6.2, G4)
+	self:say("info", "hold is not offered in this build; ignored")
+end
+HANDLERS.SET_MODE_HOLD = hold
+HANDLERS.SET_HOLD_MODE = hold
+HANDLERS.SET_SCALE = function(self) -- TS 130/_189: can_change_scale is false (K26)
+	self:say("warn", "the scale follows the thermostat; SET_SCALE refused")
+	self.sent.scale = nil
+	self:send_scale()
+end
+HANDLERS.SET_REMOTE_SENSOR = function(self, params) -- TS 130/_188 (K34)
+	local on = tostring(params.IN_USE or ""):lower()
+	if on ~= "true" and on ~= "false" then return end
+	self:call("command", on == "true" and "Averaging On" or "Averaging Off", {})
+end
+HANDLERS.QUERY_SETTINGS = function(self) -- TS 130/_147 (K9)
+	self:refresh()
+	self:call("refresh_ui")
+end
+-- Presets and their schedule arrive at G4 (design 6.2); nothing is sent for them now.
+for _, name in ipairs({ "SET_PRESET", "SET_PRESETS", "SET_EVENT", "SET_EVENTS", "PRESET_ADD", "PRESET_DELETE",
+	"PRESET_MODIFY", "PRESET_RENAME", "PRESET_EVENT_ADD", "PRESET_EVENT_DELETE", "PRESET_EVENT_MODIFY" }) do
+	HANDLERS[name] = function(self) self:say("debug", "%s: presets are not offered in this build", name) end
+end
+proxy.HANDLED = HANDLERS
+
+function P:received(command, params)
+	local fn = HANDLERS[command]
+	if not fn then
+		self:say("debug", "proxy command %s not handled", tostring(command))
+		return false
+	end
+	local ok, err = pcall(fn, self, type(params) == "table" and params or {})
+	if not ok then self:say("error", "proxy command %s failed: %s", tostring(command), tostring(err)) end
+	return true
+end
+
+return proxy

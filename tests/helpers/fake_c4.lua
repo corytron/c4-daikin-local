@@ -1019,6 +1019,19 @@ local function new_c4(env)
 		end
 	end
 
+	-- [SDK 36_variable/_5-GetDeviceVariable.md]: another device's variable as
+	-- text, nil when the device or the variable is not found. Added for the
+	-- thermostat driver's sibling check (design DF7): what the spec put in
+	-- fake.project.devices[id].variables.
+	function c4:GetDeviceVariable(id, var)
+		record("GetDeviceVariable", id, var)
+		local rec = fake.project.devices[tonumber(id) or id]
+		local vars = rec and rec.variables
+		if not vars then return nil end
+		local value = vars[tonumber(var) or var]
+		return value ~= nil and tostring(value) or nil
+	end
+
 	function c4:UnregisterVariableListener(id, var)
 		record("UnregisterVariableListener", id, var)
 		c4.listeners[tostring(id) .. ":" .. tostring(var)] = nil

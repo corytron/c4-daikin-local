@@ -1,10 +1,17 @@
--- Smarter Daikin One Thermostat: the driver's entry points.
+-- Smarter Daikin One Thermostat: the driver's entry points (docs/design.md section 6; issue #58).
 -- Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0.
 --
--- A skeleton (docs/scaffold-design.md section 5): it loads, shows its version and
--- carries the dev-loop hook. It sends nothing to any thermostat. The comfort engine,
--- the sensor manager, the Daikin client and the thermostat proxy (docs/design.md
--- section 3) arrive after the design review, gate G1.
+-- Thin on purpose (tools/lua_limits.py; K47): the thermostat proxy's translation is dk/proxy.lua, the sensor slots'
+-- Control4 side dk/slots.lua, the core's `env` dk/c4env.lua, the frozen surface dk/surface.lua. The comfort engine,
+-- the sensors, the client and discovery are joined behind dk/app.lua (the core). When that module is absent the
+-- driver still loads, declares its proxy, answers the proxy and says so in Driver Status: it then sends nothing to
+-- any thermostat.
+
+local dispatch = require("common.dispatch")
+local surface = require("dk.surface")
+local proxy_mod = require("dk.proxy")
+local slots_mod = require("dk.slots")
+local c4env = require("dk.c4env")
 
 local debug_on = false
 
@@ -12,6 +19,10 @@ local function log(level, fmt, ...)
 	if level == "debug" and not debug_on then return end
 	local ok, text = pcall(string.format, fmt, ...)
 	print(string.format("[daikin %s] %s", level, ok and text or fmt))
+end
+
+local function say(level, text)
+	log(level, "%s", tostring(text))
 end
 
 -- Dev loop (docs/dev-loop.md), dev builds only. tools/build.sh writes common/build_kind.lua
@@ -44,6 +55,125 @@ local function dev_server()
 	return ((Properties["Dev Server"] or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+-- The core (dk/app.lua): absent until the two halves are joined, and then the driver says so.
+local app_mod = nil
+do
+	local ok, module = pcall(require, "dk.app")
+	if ok and type(module) == "table" and type(module.new) == "function" then
+		app_mod = module
+	else
+		log("warn", "core module dk.app not loaded: %s", tostring(module):sub(1, 120))
+	end
+end
+local app = nil
+local recheck = nil -- the hourly re-check of the watched sources (SG15)
+
+local function status(text)
+	pcall(C4.UpdateProperty, C4, surface.DRIVER_STATUS, text)
+end
+
+local function to_app(name, ...)
+	if not app or type(app[name]) ~= "function" then return end
+	local ok, err = pcall(app[name], app, ...)
+	if not ok then log("error", "core %s failed: %s", name, tostring(err)) end
+end
+
+-- The proxy (binding 5001): notifications go out as NOTIFY (API 25_proxy/_6-SendToProxy.md).
+local proxy = proxy_mod.new({
+	send = function(command, params, allow_empty)
+		C4:SendToProxy(surface.PROXY_BINDING, command, params, "NOTIFY", allow_empty or nil)
+	end,
+	log = say,
+})
+
+-- This driver's own devices, never a sensor source (SG12, K31): the protocol device and its proxy.
+local function own_devices()
+	local own = {}
+	local ok, me = pcall(C4.GetDeviceID, C4)
+	if ok and me then
+		own[tonumber(me)] = true
+		local found, devs = pcall(C4.GetBoundConsumerDevices, C4, me, surface.PROXY_BINDING)
+		if found and type(devs) == "table" then
+			for id in pairs(devs) do own[tonumber(id)] = true end
+		end
+	end
+	return own
+end
+
+local slots = slots_mod.new({
+	register = function(dev, var) return (pcall(C4.RegisterVariableListener, C4, dev, var)) end,
+	unregister = function(dev, var) pcall(C4.UnregisterVariableListener, C4, dev, var) end,
+	own = own_devices,
+	log = say,
+})
+
+local function slot_event(e)
+	if not e then return end
+	if e.kind == "value" then
+		to_app("sensor_report", e.slot, e.value, e.scale)
+	elseif e.kind == "occupancy" then
+		to_app("sensor_occupancy", e.slot, e.value)
+	elseif e.kind == "unavailable" then
+		to_app("sensor_unavailable", e.slot)
+	end
+end
+
+local function slot_events(list)
+	for _, e in ipairs(list or {}) do slot_event(e) end
+end
+
+-- One ask for the value of the provider bound to slot n (SG14; GET_SENSOR_VALUE, TS 110/_2).
+local function ask_slot(n)
+	pcall(C4.SendToProxy, C4, slots_mod.binding_of_slot(n), "GET_SENSOR_VALUE", {}, "COMMAND")
+end
+
+-- The core's ask (env.ask_sensor; SG6, SG14): the bound provider is asked; a watched variable is read again, its
+-- answer handed back from a timer, so it reaches the core after the ask returns.
+local function ask_sensor(n)
+	n = tonumber(n)
+	if not n or n < 1 or n > slots_mod.COUNT then return end
+	if slots:is_bound(n) then return ask_slot(n) end
+	local dev, var = slots:source(n)
+	if not dev then return end
+	pcall(C4.SetTimer, C4, 10, function()
+		local ok, value = pcall(C4.GetDeviceVariable, C4, dev, var)
+		if ok and value ~= nil then slot_event(slots:watched(dev, var, value)) end
+	end)
+end
+
+local function slot_bound(n, bound, other)
+	local e, ask = slots:bound(n, bound, other, own_devices())
+	slot_event(e)
+	if ask then ask_slot(n) end
+end
+
+-- Routes ---------------------------------------------------------------------------------------------------------
+
+for command in pairs(proxy_mod.HANDLED) do
+	dispatch.binding(surface.PROXY_BINDING)[command] = function(_, params) proxy:received(command, params) end
+end
+for n = 1, slots_mod.COUNT do
+	local handlers = dispatch.binding(slots_mod.binding_of_slot(n))
+	for _, command in ipairs({ "VALUE_INITIALIZE", "VALUE_CHANGED", "VALUE_UNAVAILABLE" }) do
+		handlers[command] = function(_, params) slot_event(slots:message(n, command, params)) end
+	end
+end
+for _, name in ipairs(surface.COMMANDS) do
+	local fn = function(params) to_app("command", name, params) end
+	local key = (name:gsub("%s+", "_"))
+	dispatch.commands[key] = fn
+	dispatch.actions[key] = fn
+end
+dispatch.properties["Debug_Mode"] = function(value) debug_on = value == "On" end
+-- Dev Server: host:port of tools/devserver.py; empty stops the loop. A value set before late init
+-- waits for it (the loop starts last there).
+dispatch.properties["Dev_Server"] = function()
+	if not devloop then return end
+	if dev_server() == "" then devloop.stop() elseif late_init_done then devloop.start(dev_server()) end
+end
+
+-- Entry points -------------------------------------------------------------------------------------------------
+
 function OnDriverInit()
 	debug_on = Properties["Debug Mode"] == "On"
 	-- A release build locks the Lua command window (as the Hue and Apple TV drivers do; AllowExecute:
@@ -53,12 +183,52 @@ function OnDriverInit()
 		local ok, err = pcall(C4.AllowExecute, C4, false)
 		if not ok then log("warn", "C4:AllowExecute(false) failed: %s", tostring(err)) end
 	end
+	-- Variables in OnDriverInit, always in the same order, so their ids never move (K48; API
+	-- 36_variable/_1-AddVariable.md). After an update they exist already and AddVariable answers false.
+	for _, v in ipairs(surface.VARIABLES) do
+		local ok, added, id = pcall(C4.AddVariable, C4, v.name, v.value, v.type, true, false)
+		if ok and added and tonumber(id) ~= v.id then
+			log("error", "variable %s has id %s, not %d (K48)", v.name, tostring(id), v.id)
+		end
+	end
 end
 
 function OnDriverLateInit()
 	local version = C4:GetDriverConfigInfo("version")
 	C4:UpdateProperty("Driver Version", build_kind == "dev" and (version .. "-dev") or version)
-	log("info", "build %s loaded; this build does nothing yet (design stage)", tostring(version))
+	-- Capabilities, then state, CONNECTION false until the core reports a good poll (K9, K10, K13).
+	proxy:refresh()
+	if app_mod then
+		local env = c4env.new({ log = say, ui = proxy.ui, ask_sensor = ask_sensor,
+			properties = function() return Properties end })
+		local ok, a = pcall(app_mod.new, env)
+		if ok and type(a) == "table" then
+			app = a
+			proxy:attach(a)
+			-- Every property first, the read-only mirror included, then the start (the core reads the configuration
+			-- and the mirror of the targets from these calls: design 4.4 start, 4.7 E6).
+			for name, value in pairs(Properties) do to_app("property_changed", name, value) end
+			to_app("start")
+			status("running")
+		else
+			status("core failed to start: " .. tostring(a):sub(1, 60))
+			log("error", "core failed to start: %s", tostring(a))
+		end
+	else
+		status("core module missing: the Control4 side only; nothing is sent to a thermostat")
+	end
+	log("info", "build %s loaded%s", tostring(version), app and "" or " without its core")
+	-- The sources after the start: each bound provider asked once, the watches set again (K13, SG14, SG15).
+	slots:load(Properties)
+	local me = select(2, pcall(C4.GetDeviceID, C4))
+	for n = 1, slots_mod.COUNT do
+		local ok, provider = pcall(C4.GetBoundProviderDevice, C4, me, slots_mod.binding_of_slot(n))
+		if ok and type(provider) == "table" then provider = next(provider) end
+		if ok and tonumber(provider) then slot_bound(n, true, tonumber(provider)) end
+	end
+	slot_events(slots:rewatch())
+	local ok, timer = pcall(C4.SetTimer, C4, 3600000, function() slot_events(slots:rewatch()) end, true)
+	recheck = ok and timer or nil
 	late_init_done = true
 	-- The dev loop starts last: everything above must work without it.
 	if devloop and dev_server() ~= "" then devloop.start(dev_server()) end
@@ -66,14 +236,46 @@ end
 
 function OnDriverDestroyed(strDIT)
 	log("info", "driver stopping (%s)", tostring(strDIT or "removed"))
+	to_app("stop")
+	if recheck then pcall(recheck.Cancel, recheck) end
 	if devloop then pcall(devloop.stop) end
 end
 
+-- Deleted from the project (K12, design 4.7 E12): one best-effort write of the targets, before the stop that
+-- OnDriverDestroyed brings (API 22_miscellaneous/_26, _24).
+function OnDriverRemovedFromProject()
+	to_app("command", surface.REMOVED_COMMAND, {})
+end
+
+-- "Slot N ..." properties are parsed by one pattern (K47); the rest go through dispatch; all reach the core.
 function OnPropertyChanged(name)
-	if name == "Debug Mode" then debug_on = Properties[name] == "On" end
-	-- Dev Server: host:port of tools/devserver.py; empty stops the loop. A value set before late init
-	-- waits for it (the loop starts last there).
-	if name == "Dev Server" and devloop then
-		if dev_server() == "" then devloop.stop() elseif late_init_done then devloop.start(dev_server()) end
+	local value = Properties[name]
+	local n, missing = slots:property(name, value)
+	if n then
+		slot_event(missing)
+	else
+		dispatch.property_changed(name, value)
 	end
+	to_app("property_changed", name, value)
+end
+
+function ExecuteCommand(command, params)
+	return dispatch.execute_command(command, params)
+end
+
+function ReceivedFromProxy(binding, command, params)
+	return dispatch.received_from_proxy(binding, command, params)
+end
+
+function OnBindingChanged(binding, _, bound, other_id)
+	local n = slots_mod.slot_of_binding(binding)
+	if n then slot_bound(n, bound, other_id) end
+end
+
+function OnWatchedVariableChanged(device, variable, value)
+	slot_event(slots:watched(device, variable, value))
+end
+
+function ReceivedFromNetwork(binding, _, data)
+	if tonumber(binding) == surface.MDNS_BINDING then to_app("mdns_datagram", data) end
 end
