@@ -67,8 +67,14 @@ end
 describe("dk.engine against the GPU model's traces", function()
 	local traces = load_traces(FIXTURE)
 
-	it("has traces to replay", function()
-		assert.is_true(#traces > 0)
+	it("has traces to replay, each with an output for every event", function()
+		local events = 0
+		for _, trace in ipairs(traces) do
+			assert.is_true(#trace.events > 0)
+			assert.are.equal(#trace.events, #trace.out)
+			events = events + #trace.events
+		end
+		assert.is_true(#traces >= 20 and events >= 1000)
 	end)
 
 	for _, trace in ipairs(traces) do
@@ -316,9 +322,106 @@ describe("dk.engine on the fine grid", function()
 		assert.are.same({ heat = 2110, cool = 2330 }, e:shown()) -- cool gives way to 74 °F, not to 23.1
 	end)
 
+	it("does not take a change inside one shown degree for a press", function()
+		local e = engine.new({ steps = "fine" })
+		e:start(0, nil, nil, nil)
+		local _, heat, cool = run(e, 0, 900, 2000, 2560, 2000, 1950)
+		assert.are.equal(2050, heat)
+		-- the thermostat shows 20.6 where 20.5 was sent: 69 °F on the wall both times
+		for t = 930, 2400, 30 do
+			local send, rep = e:poll(t, 1, 2060, cool, 2000, LIM, 200, 0, 1950)
+			assert.is_nil(send) -- and it is not written again and again
+			assert.are.same({}, rep)
+		end
+		assert.is_false(e:state()[3]) -- no override
+		assert.are.same({ heat = 2000, cool = 2560 }, e:shown())
+	end)
+
+	it("takes the targets in whole °F from a thermostat that holds tenths", function()
+		local e = engine.new({ steps = "fine" })
+		e:start(0, nil, nil, nil)
+		e:poll(0, 1, 2050, 2610, 2000, LIM, 200, 0, nil) -- 68.9 and 79 °F
+		assert.are.same({ heat = 2060, cool = 2610 }, e:shown())
+	end)
+
+	it("starts on fine steps from a state saved with whole steps without reading a press into it", function()
+		local w = engine.new({ steps = "whole" })
+		w:start(0, nil, nil, nil)
+		w:poll(0, 1, 2000, 2560, 2000, LIM, 200, 0, nil)
+		local e = engine.new({ steps = "fine" })
+		e:start(100, w:persisted(), 60, nil)
+		local _, rep = e:poll(130, 1, 2000, 2560, 2000, LIM, 200, 0, nil)
+		assert.are.same({ "no_fresh_sensors" }, rep) -- no manual change, no targets taken
+		assert.are.same({ heat = 2000, cool = 2560 }, e:shown())
+	end)
+
 	it("refuses a steps value it does not know", function()
 		assert.has_error(function()
 			engine.new({ steps = "tenths" })
 		end)
+	end)
+end)
+
+-- A saved state is used only when it is sound: the engine writes setpoints to real equipment from it.
+describe("dk.engine start from a damaged save", function()
+	local LIM = { 1000, 3200, 1200, 3700 }
+
+	local function good()
+		local e = engine.new({})
+		e:start(0, nil, nil, nil)
+		e:poll(0, 1, 2000, 2500, 2000, LIM, 200, 1, nil)
+		return e:persisted()
+	end
+
+	local function taken(per)
+		local e = engine.new({})
+		e:start(100, per, 60, nil)
+		local send, rep = e:poll(130, 1, 2100, 2600, 2100, LIM, 200, 1, nil)
+		for _, r in ipairs(rep) do
+			if r == "targets_taken" then
+				return true, send
+			end
+		end
+		return false, send
+	end
+
+	it("uses a sound save", function()
+		assert.is_false((taken(good())))
+	end)
+
+	it("treats a save that is not sound as none: the first poll's setpoints become the targets", function()
+		local bad = { 5, "x", {}, { schema = 2 } }
+		for _, change in ipairs({
+			{ "schema", 2 }, { "applied", 5000 }, { "applied", 0.5 }, { "user_cool", nil }, { "held_heat", "x" },
+			{ "chain", 7 },
+		}) do
+			local per = good()
+			per[change[1]] = change[2]
+			bad[#bad + 1] = per
+		end
+		for _, per in ipairs(bad) do
+			local was, send = taken(per)
+			assert.is_true(was)
+			assert.is_nil(send)
+		end
+	end)
+
+	it("drops chain entries that are not writes and keeps the last four", function()
+		local per = good()
+		per.chain = { 7, "x", { heat = "a", cool = 1 } }
+		for j = 1, 50 do
+			per.chain[#per.chain + 1] = { heat = 2000 + j * 10, cool = 2500 + j * 10, lost = false }
+		end
+		local e = engine.new({})
+		e:start(100, per, 60, nil)
+		assert.are.equal(4, e:state()[10])
+		assert.are.equal(2500, e:persisted().chain[4].heat)
+	end)
+
+	it("ignores a mirror without numbers", function()
+		local e = engine.new({})
+		e:start(100, nil, nil, { user_heat = "x" })
+		local _, rep = e:poll(130, 1, 2100, 2600, 2100, LIM, 200, 1, nil)
+		assert.are.same({ "no_fresh_sensors", "targets_taken" }, rep)
 	end)
 end)

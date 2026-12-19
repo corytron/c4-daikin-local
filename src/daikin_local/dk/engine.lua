@@ -499,20 +499,26 @@ function Engine:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta)
 		end
 	end
 	-- a person or another writer
+	local sh, sc
+	if self.un == 0 then
+		sh = mh and abs(fof(heat) - fof(heat - dh)) or 0
+		sc = mc and abs(fof(cool) - fof(cool - dc)) or 0
+		if self.fine and sh == 0 and sc == 0 then
+			-- the wall shows the degrees it showed: no press, no target moves, nothing to undo (D30). Held
+			-- follows the poll and nothing is marked to write, so a thermostat that rounds is not written
+			-- in a loop.
+			return
+		end
+	else
+		local half = fdiv(ts, 2)
+		sh = mh and fdiv(abs(dh) + half, ts) or 0
+		sc = mc and fdiv(abs(dc) + half, ts) or 0
+	end
 	if mh then
 		self.uh = self:gmove(self.uh, heat - dh, heat)
 	end
 	if mc then
 		self.uc = self:gmove(self.uc, cool - dc, cool)
-	end
-	local sh, sc
-	if self.un == 0 then
-		sh = mh and abs(fof(heat) - fof(heat - dh)) or 0
-		sc = mc and abs(fof(cool) - fof(cool - dc)) or 0
-	else
-		local half = fdiv(ts, 2)
-		sh = mh and fdiv(abs(dh) + half, ts) or 0
-		sc = mc and fdiv(abs(dc) + half, ts) or 0
 	end
 	self.lm = sh > sc and "heat" or (sc > sh and "cool" or "both")
 	if mode == AUTO and self.uc - self.uh < delta then -- the rule of send step 2, on the poll's delta [E10]
@@ -545,6 +551,9 @@ function Engine:poll(now, mode, heat, cool, tstat, limits, delta, units, tavg)
 	end
 	local flip = units ~= self.un
 	self.un = units
+	if flip and units == 0 and self.fine and self.hs then -- targets kept from a Celsius grid or an old save
+		self.uh, self.uc = cf(fof(self.uh)), cf(fof(self.uc))
+	end
 	if self.susp and now - self.lman >= OLD_AGE then
 		self:end_suspension(now)
 	end
@@ -566,6 +575,9 @@ function Engine:poll(now, mode, heat, cool, tstat, limits, delta, units, tavg)
 		self.uh, self.uc, self.hh, self.hc = heat, cool, heat, cool
 		self.ap, self.ov, self.chain = 0, false, {}
 		self.hs, self.hd, self.db = true, true, false
+		if self.un == 0 and self.fine then -- the person's targets are whole °F (D30)
+			self.uh, self.uc = cf(fof(heat)), cf(fof(cool))
+		end
 		add(rep, "targets_taken")
 	elseif not self.hd then -- [E7]
 		self.hh, self.hc, self.chain = heat, cool, {}
@@ -748,6 +760,24 @@ function Engine:resume(now)
 	return nil, {}
 end
 
+local function whole(x)
+	return type(x) == "number" and x == x and x == floor(x) and abs(x) < 1e9
+end
+
+-- A persisted table is used only when it is sound: a damaged or foreign one counts as none, so the mirror or
+-- the first poll decides, and never a number a write could not have left.
+local function sound(p, C)
+	if type(p) ~= "table" or p.schema ~= 1 then
+		return false
+	end
+	for _, k in ipairs({ "user_heat", "user_cool", "held_heat", "held_cool", "applied" }) do
+		if not whole(p[k]) then
+			return false
+		end
+	end
+	return abs(p.applied) <= C and (p.chain == nil or type(p.chain) == "table")
+end
+
 -- start(now, persisted, age, mirror) [E6, E15]. persisted: the table persisted() returned, or nil. age:
 -- seconds since its saved_at by the wall clock, or nil when unknown. mirror: {user_heat, user_cool,
 -- override, last_occurrence} from the read-only properties, or nil.
@@ -755,16 +785,23 @@ function Engine:start(now, persisted, age, mirror)
 	local rep = {}
 	reset(self, now)
 	self.lw, self.dirty = now, true
-	local p = persisted
+	local p = sound(persisted, self.C) and persisted or nil
+	if type(mirror) ~= "table" or not whole(mirror.user_heat) or not whole(mirror.user_cool) then
+		mirror = nil
+	end
 	if p then
-		self.uh, self.uc, self.ov, self.lm, self.ap = p.user_heat, p.user_cool, p.override, p.last_moved, p.applied
-		self.hh, self.hc, self.hs, self.hd = p.held_heat, p.held_cool, p.have_state, p.have_held
-		self.c4u, self.locc, self.susp, self.un = p.c4_unsynced, p.last_occurrence, p.suspended, p.grid
+		self.uh, self.uc, self.ov, self.ap = p.user_heat, p.user_cool, p.override == true, p.applied
+		self.lm = MOVED[p.last_moved] and p.last_moved or "both"
+		self.hh, self.hc, self.hs, self.hd = p.held_heat, p.held_cool, p.have_state == true, p.have_held == true
+		self.c4u, self.locc, self.susp = p.c4_unsynced == true, p.last_occurrence, p.suspended == true
+		self.un = (p.grid == 0 or p.grid == 1) and p.grid or nil
 		self.chain = {}
 		for _, e in ipairs(p.chain or {}) do
-			local c = copy_entry(e)
-			c["until"] = now + self.G
-			self.chain[#self.chain + 1] = c
+			if type(e) == "table" and whole(e.heat) and whole(e.cool) and (e.mode == nil or whole(e.mode)) then
+				local c = copy_entry(e)
+				c["until"], c.lost = now + self.G, e.lost == true
+				push(self.chain, c, CHAIN_MAX)
+			end
 		end
 		if age ~= nil and age <= OLD_AGE then
 			self.fs = true
