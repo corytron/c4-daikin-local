@@ -6,7 +6,7 @@ Markdown that reads on GitHub and in Composer from one source, and tools/build.s
 the staged www/documentation.html with the changelog marker (`<!-- CHANGELOG -->`, replaced by
 tools/changelog.py's fragment, docs/changelog-design.md section 3) at the bottom.
 
-Usage: tools/manual.py [--file docs/driver-manual.md] [--name "Daikin One Local Thermostat (community)"]
+Usage: tools/manual.py [--file docs/driver-manual.md] [--name "Smarter Daikin One Thermostat"]
 Prints the page on stdout. Exit 0, or 1 with one "file:line: reason" line a problem.
 
 The Markdown subset (anything else is refused rather than guessed at, since the tab is shown in an
@@ -27,7 +27,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_FILE = os.path.join("docs", "driver-manual.md")
-DEFAULT_NAME = "Daikin One Local Thermostat (community)"
+DEFAULT_NAME = "Smarter Daikin One Thermostat"
 CHANGELOG_MARKER = "<!-- CHANGELOG -->"
 
 STYLE = """body { font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 14px;

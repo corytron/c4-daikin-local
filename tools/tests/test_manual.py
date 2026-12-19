@@ -34,7 +34,7 @@ class RenderTest(unittest.TestCase):
             "# Demo\n\nA subtitle.\n\n## Setup\n\n1. first\n2. second\n\n## Limits\n\n- one\n- two\n"
             "  continued\n\n### Detail\n\nText with `code`, **bold**, *italic* and a [link](https://example.com/a?b=1&c=2).\n"
         )
-        self.assertIn("<title>Daikin One Local Thermostat (community) - documentation</title>", page)
+        self.assertIn("<title>Smarter Daikin One Thermostat - documentation</title>", page)
         self.assertIn("<h1>Demo</h1>\n" + '<p class="subtitle">A subtitle.</p>', page)
         self.assertIn('<h2 id="setup">Setup</h2>', page)
         self.assertIn("<ol>\n<li>first</li>\n<li>second</li>\n</ol>", page)

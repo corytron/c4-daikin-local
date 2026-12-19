@@ -1,4 +1,4 @@
-# Daikin One Local Thermostat (community)
+# Smarter Daikin One Thermostat
 
 A Control4 driver, in design, for Daikin One thermostats over Daikin's Local API on the home network. This build is a skeleton: it loads, shows its version and this page, and does nothing else. It does not talk to any thermostat. This is an independent, community-written driver: it is not made, endorsed or sponsored by Daikin, Snap One or Control4.
 
@@ -28,7 +28,7 @@ The control logic is developed against a simulation before it is written for the
 
 ## Setup
 
-1. Add the driver to a room (Items > Search: Daikin One Local Thermostat). It has no connections to make.
+1. Add the driver to a room (Items > Search: Smarter Daikin One Thermostat). It has no connections to make.
 2. Read **Driver Version** on its Properties page. There is nothing else to set.
 
 ## Properties

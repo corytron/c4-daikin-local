@@ -1,4 +1,4 @@
-# Control4-side edge cases: the Daikin One Local Thermostat driver
+# Control4-side edge cases: the Smarter Daikin One Thermostat driver
 
 Status: research, 2026-12-18, issue #11 (and #6 for K1 to K4), read-only. Input to gate G1 ([`design.md`](design.md) §1.1). Rows K7 onward continue §6's K-items. Nothing is built: "Contract" says what the text of `design.md` (and `scaffold-design.md`) implies today.
 

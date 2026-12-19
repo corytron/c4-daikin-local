@@ -1,6 +1,6 @@
 # Changelog
 
-Every release of the Daikin One Local Thermostat driver for Control4
+Every release of the Smarter Daikin One Thermostat driver for Control4
 (`daikin_local.c4z`), newest first, with what changed since the release
 before it, written for the people who install and use it. A version X.Y is
 the GitHub release tagged `vX.Y` and has its own name, which every build of
@@ -17,7 +17,7 @@ is no release yet.
 
 ### Added
 
-- A driver skeleton, **Daikin One Local Thermostat (community)**: it loads in Composer and shows its version and its Documentation tab, and does nothing else yet. The repository is run as the author's other Control4 drivers are: CI, the Release workflow, signed packages and issue forms (#10).
+- A driver skeleton, **Smarter Daikin One Thermostat**: it loads in Composer and shows its version and its Documentation tab, and does nothing else yet. The repository is run as the author's other Control4 drivers are: CI, the Release workflow, signed packages and issue forms (#10).
 
 ### Known limits
 

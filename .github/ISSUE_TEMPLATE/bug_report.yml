@@ -1,6 +1,6 @@
 # Ported from corytron/c4-xbox-driver@d9dbb44 .github/ISSUE_TEMPLATE/bug_report.yml.
 name: Bug report
-description: The Daikin One Local Thermostat driver does something wrong
+description: The Smarter Daikin One Thermostat driver does something wrong
 labels: [bug]
 body:
   - type: markdown

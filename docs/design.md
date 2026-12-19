@@ -40,7 +40,7 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D19 | Repository `c4-daikin-local`, public, run the way the Hue driver's is ([`scaffold-design.md`](scaffold-design.md)) | decided (owner, 2026-12-18) |
 | D20 | The stock cloud driver stays installed as the fallback until cut-over | decided (owner) |
 | D21 | Nothing but the documented keys is written to the thermostat without the owner approving that key | decided (owner) |
-| D22 | Driver name and brand | open: Q10 |
+| D22 | The driver is named **Smarter Daikin One Thermostat** in Composer; the manufacturer stays Daikin, the model "Daikin One (Local API)", the file `daikin_local.c4z` (#47) | decided (owner, 2026-12-19) |
 | D23 | The driver finds thermostats by mDNS, the dealer picks one, and the driver follows it by MAC when its address changes | decided (owner, 2026-12-18) |
 | D24 | Edge cases before code: the lifecycle research of §1.1 is written, and each case decided, before the code it bears on | decided (owner, 2026-12-18) |
 | D25 | The edge-case rows are decided as §11 lists them (automatic, offered, or forbidden without a click), each written into the section it bears on; the engine rules among them are revision 2 (§4.7) | proposed (research of 2026-12-18); the owner approves at G1 |
@@ -540,7 +540,7 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 | Q7 | Can a preset carry a sensor set? By the guide, yes, as one of up to four named sets (§6.2); C6 checks the screens | G4 |
 | Q8 | Composer and OS targets (assumed: those of the Hue driver) | G1 |
 | Q9 | What else may write to the thermostat (Daikin app, its schedule, Away and geofencing, demand response, voice, the stock driver)? P19 is the inventory | G3 |
-| Q10 | The driver's name in Composer, and whether it gets a brand of its own | G2 |
+| Q10 | The driver's name in Composer: answered, D22. Whether it gets a brand of its own stays open | G2 |
 | Q11 | The default hold after a change at the wall or in Navigator: until the next scheduled event, or permanent (§6.2)? | G4 |
 | Q12 | The proposed decisions of §11 (D25), above all the starting values and which offered exclusions start on | G1 |
 

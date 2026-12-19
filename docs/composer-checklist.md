@@ -79,7 +79,7 @@ G2, its proxy 9051) in "Room A".
 
 ## B. Adding the driver
 
-3. Add the driver (Items search: "Daikin One Local Thermostat (community)",
+3. Add the driver (Items search: "Smarter Daikin One Thermostat",
    manufacturer "Daikin") to a scratch room, unless the brief names another
    room. Expect one device with no proxy and no connections, and no dialog.
    - **Open.**
