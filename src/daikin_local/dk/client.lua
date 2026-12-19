@@ -32,6 +32,7 @@
 --       decode = function(text) return value end,                -- may raise or answer nil
 --       on_poll = fn(poll), on_bad_poll = fn(reason, kind), on_write = fn(result, reason, seq, latest),
 --       on_online = fn(online), log = fn(level, text),           -- each optional
+--       may_write = fn() -> bool,                                -- optional: asked as a write leaves the queue
 --   })
 --   c:start()            polls now, then every `interval` s after the last poll ended
 --   c:poll_now()         folds into a poll already waiting; one in flight gets one more after it
@@ -42,9 +43,11 @@
 --   c:online()           true, false, or nil before the first verdict
 --
 -- c:write(send) returns "queued" or "replaced" and the write's number; on_write gets that number and
--- whether it is still the newest write asked for. The engine's write_failed and write_refused act on
--- its newest send, so the driver passes them on only when `latest` is true; the fate of an older
--- write is judged by the next poll.
+-- whether it is still the newest write asked for. When `may_write` answers false (or raises) as a write
+-- leaves the queue, no request is made: the write is dropped and answered "failed", "not allowed" (writes
+-- stop at once when identity is in doubt, DF9, or another thermostat is picked, E7). The engine's
+-- write_failed and write_refused act on its newest send, so the driver passes them on only when `latest`
+-- is true; the fate of an older write is judged by the next poll.
 --
 -- Pacing: one request in flight; `gap` s (1) from the end of one request to the start of the next,
 -- `write_gap` s (3) from the end of one write to the start of the next; a write waits `settle` s (2)
@@ -323,7 +326,7 @@ function client.new(opts)
 		_on = {
 			poll = opts.on_poll, bad_poll = opts.on_bad_poll, write = opts.on_write, online = opts.on_online,
 		},
-		_log = opts.log,
+		_log = opts.log, _may_write = opts.may_write,
 		_stopped = true, _seq = 0, _wseq = 0, _ident = {}, _req_fails = 0, _backoff = 0, _poll_fails = 0,
 	}, Client)
 	for key, value in pairs(client.DEFAULTS) do
@@ -527,6 +530,14 @@ pump = function(self)
 	if w_at and w_at <= now + EPS then
 		local w = self._write
 		self._write = nil
+		if self._may_write then
+			local ok, allowed = pcall(self._may_write)
+			if not (ok and allowed) then -- DF9, E7: writes stopped while this one waited
+				say(self, "warn", "dk.client: write dropped: not allowed")
+				emit(self, "write", "failed", "not allowed", w.seq, w.seq == self._wseq)
+				return pump(self)
+			end
+		end
 		return start_request(self, { kind = "write", seq = w.seq }, "POST", client.PATHS.control, w.body)
 	end
 	if i_at and i_at <= now + EPS then
