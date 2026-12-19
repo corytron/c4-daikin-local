@@ -61,7 +61,7 @@ Per-trial parameters are drawn from the ranges given. "cC" is hundredths of a de
 
 Measurements go into the world as they arrive (the owner's rule, 2026-12-18). Each trial draws a **profile**: `measured` in 70% of invariant trials and in every study trial, `wide` in the rest. `wide` is §3.2 as written, kept so the engine stays safe when a firmware update changes the API. `measured` replaces these parts of §3.2:
 
-- **Grid**: the thermostat keeps setpoints in tenths of a degree C (a device grid of 10 cC). The wall, other writers and its own schedule step whole °F, reported in tenths. The driver's grid is whole °F with `tol` 5.
+- **Grid**: the thermostat keeps setpoints in tenths of a degree C (a device grid of 10 cC). The wall, other writers and its own schedule step whole °F, reported in tenths. The driver's grid is whole °F with `tol` 5; in revision 2 its grid points are those same tenths (design §4.1), so what it sends is what the thermostat holds.
 - **Limits**: heat minimum 1000, cool maximum 3220, heat maximum = cool maximum less `delta`, cool minimum = heat minimum plus `delta`. They are not all grid points.
 - **`delta`**: degrees C, 200 in most trials (100 to 300 drawn in steps of 50 in the rest).
 - **Accepting a write**: no lag; the values are in place before the answer. A request still fails with probability 0 to 5%, half of those applied.
@@ -191,7 +191,7 @@ Built: the reference model, the GPU port, the judge, the 15 mutations and the te
 | F6 | A wall press and then a Control4 change, both while offline: at reconnect the press is added on top of the later Control4 targets | I6, I9 | E16 |
 | F7 | A wall press while a driver write is in flight: the write lands over it and reads as a second manual change | I7 | E14 |
 
-Literal readings taken where §4 is open, which the Lua must match (the toolkit's results file, finding 8): step 2 classifies both setpoints before acting, and a lost judgment in a poll defers a manual change on the other setpoint to the next poll; "synced" and "online" are one flag; before the first poll the mode counts as not off, limits are unknown and the delta is 0; samples at exactly `now - W` are kept; a write carries only the setpoints that changed. These move into design §4 with revision 2 (#15).
+Literal readings taken where §4 is open, which the Lua must match (the toolkit's results file, finding 8): step 2 classifies both setpoints before acting, and a lost judgment in a poll defers a manual change on the other setpoint to the next poll; "synced" and "online" are one flag; before the first poll the mode counts as not off, limits are unknown and the delta is 0; samples at exactly `now - W` are kept; a write carries only the setpoints that changed. Revision 2 (design §4.3, §4.4) replaces them: every write carries both setpoints, the chain and its base replace the two-pass reading of step 2, and nothing uses the mode, the limits or the delta before the first poll.
 
 The thermostat's own schedule, on in a fifth of the trials, is simply another writer: every schedule point becomes a manual change and fights Control4's presets. No rule is needed beyond D4 (it stays off) and the detection of design §7.
 
@@ -229,9 +229,14 @@ Two findings that only the measured thermostat shows:
 
 Assumed where §3.2.1 was open, until measured: limits are checked on the value in tenths; a push goes to the nearest whole °F that keeps the gap; a press or push past a limit is refused; other writers follow the API's rules; "too many requests" right after a write is not modelled apart from the 0 to 2% of polls.
 
-## 9. Revision 2 (queued: design §4.7, #15)
+## 9. Revision 2 (design §4, #15)
 
-The edge-case research ([`design.md`](design.md) §1.1, §11) added rules to the engine and cases to the world. None of this is in the core (#3). It is built with the move of design §4.7 into §4.1 to §4.6, in one pull request, before the study runs. Names are fixed here so the three documents, the model and the fixture use the same ones.
+The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
+
+- **Stage A, the engine**: design §4 in the reference and the port (the chain, `fit`, the tenths grid, `bad_poll`, `write_refused`, the back-off, the step limits, the start rules, the suspension), the judge for I1 to I12 and I14, the engine's worlds of §9.1 and the engine's mutations of §9.3. The trace format of §4 gains the new events and state with it.
+- **Stage B, the sensors**: design §5.1 as exact text first, then the sensor draws, I13 and the sensor mutations.
+
+The study (§7) runs on the result. Names are fixed here so the three documents, the model and the fixture use the same ones.
 
 ### 9.1 Worlds
 
@@ -260,7 +265,7 @@ Sensor draws: `resend` (the cloud repeats the last value every 180 s, also after
 
 ### 9.2 Counters and invariants
 
-Design §4.7's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (movement of the targets not traced to a person), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
+Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (movement of the targets not traced to a person), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
 
 ### 9.3 Mutations
 
