@@ -346,6 +346,50 @@ Not traced: I1 (1 trial, with `unit_flip` and `replay`), which must be 0; I11 (2
 
 **Speed.** This run made 370 trial-hours a second, against about 2,100 in the first run: the GPU is nearly idle (41 MiB) and the cost is the per-tick overhead, which small chunks multiply; a GPU turn still took about 195 s. The fix is to cut a run by simulated time, not by trials: large chunks, each GPU turn a slice of the day. It comes before the study, which needs many runs.
 
+### 8.6 Revision 2, stage A, fourth run (2026-12-19, #15)
+
+**Speed.** A run is now cut by simulated time: one chunk holds every trial, each GPU turn runs whole simulated hours for at most 80 s, and the state goes to the host between turns. 60,000 trials of 24 h take about 330 s in four turns (4,100 to 4,700 trial-hours a second, against 370 in the third run), and the result is identical, trial for trial, to the run cut by trials. Parity holds on the CPU with the fresh-start rule on and off (8,003 and 8,011 events, no difference). 25 of 25 mutations trip; `chain_not_persisted` now trips in 131 of 256 trials. The suite passes (11 tests) in a little over 5 minutes (315 s).
+
+**The fresh-start rule, on and off.** The same 60,000 scenarios with the rule of E6 as written (`origin` `step`) and without it (`off`), trials with at least one break:
+
+| | measured, rule on | rule off | wide, rule on | rule off | plain, rule on | rule off |
+|---|--:|--:|--:|--:|--:|--:|
+| I1, I3, I4, I8, I12, I14 | 0 | 0 | 0 | 0 | 0 | 0 |
+| I2 | 123 | 64 | 105 | 98 | 0 | 0 |
+| I5 | 169 | 123 | 115 | 95 | 0 | 0 |
+| I6 | 469 | 287 | 390 | 319 | 1 | 0 |
+| I7 | 10 | 98 | 367 | 447 | 0 | 0 |
+| I9 | 1,452 | 860 | 887 | 639 | 3 | 0 |
+| I10 | 33 | 33 | 11 | 11 | 0 | 0 |
+| I11 | 2 | 2 | 0 | 0 | 0 | 0 |
+
+At the first poll after a start on lagged state (`persist_lag`, 9,023 trials), in trials:
+
+| Outcome | rule on | rule off |
+|---|--:|--:|
+| "origin unknown", the driver's own write (right) | 203 | 0 |
+| "origin unknown", a person's or Control4's lost change taken for offset (wrong) | 910 | 0 |
+| "manual change", a lost change (right) | 905 | 1,756 |
+| "manual change", the driver's own write (wrong) | 11 | 177 |
+
+In the 50,977 trials without `persist_lag` the rule can only cost, and it does: I6 breaks in 377 trials with it and 321 without, I9 in 617 and 445, and I7 is the same (208 and 210). With `persist_lag` the rule trades 910 wrong "origin unknown" for 166 more wrong "manual change". So in these draws the rule loses on both sides. What the draws cannot say is the mix in a real house, where the driver's offset writes may outnumber people's changes by more than they do here; a third form of the rule, `both` (design §4.2: the rule applies only when both setpoints moved the same way, as a write of the driver's moves them and a press at the wall outside auto cannot), is built and run next, and the three go to G1 together with the controller check (#16).
+
+**What the traces found**, one minimal trial each (the toolkit's results file has them):
+
+| # | Finding | Breaks | Design §4 now |
+|---|---|---|---|
+| S1 | A unit change at the wall, then a Control4 change before the next poll: the driver writes on the grid it last saw, and the judge checked the new one | I1 (the one trial of §8.5) | The judge: I1 is judged on the grid of the units the last poll reported. I1 is 0 |
+| S2 | E4 counted lost writes per value, so two values lost in turn kept the count at 1 and the back-off never started | I11 | Lost writes are counted in a row, whatever the values; in back-off nothing is sent and the offset is held; only something new to send starts the count again |
+| S3 | A new thermostat was written to at the poll that found it, and the judge counted that poll against the fail-safe | I5 under `replace` (134 trials to 10) | The judge: a replaced thermostat starts I5's clock |
+| S4 | While suspended the offset stays on the thermostat when the sensors die, for up to six hours | I5 under `second_engine` (81 trials) | The fail-safe writes the offset away during a suspension too |
+| S5 | A start on the mirror alone did not know which scheduled occurrence was applied, so the proxy's replay replaced a later hold | I9, I6 under `replay` (246 of the 617 I9 trials without `persist_lag`) | `last_occurrence` is in the mirror; a replay applied on lagged or old state re-bases the judge's target |
+| S6 | Control4 set targets and the thermostat's schedule moved the setpoints while the polls were implausible; the judge excepted E16 only when the wall change came first | I6 | The judge: E16's exception holds in either order, for any stretch in which the driver was not synced |
+| S7 | A second writer that puts every write back was not suspended after two put-backs when a Control4 change went out between an offset write and its put-back: the count was cleared at the driver's next write, and the put-back then matched no "last write". The targets moved 0.3 °C at each put-back, three times in 50 minutes | `drift` (3 trials) | A put-back counts against any of the driver's writes of the last `P`; the count clears only when an offset write has stood for `P` |
+
+S7 was first reported as "the write was still in the chain"; replaying the trial with every poll printed shows the write confirmed 10 s after it was sent, and the count cleared by the Control4 write between.
+
+Not built: `limits_f` beyond the fixed limit of `round_after_clamp`. Not verified: parity on the GPU with the rule off; the wide profile's breaks with a write lag above `G` (I7 204 trials without `persist_lag`, I2 under `state_lost`), which stand as §8.5's Q3.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
@@ -383,7 +427,7 @@ Sensor draws: `resend` (the cloud repeats the last value every 180 s, also after
 
 ### 9.2 Counters and invariants
 
-Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (offset writes put back by another writer after the two in a row that the fight detector allows; 0 unless the detector is off), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
+Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (offset writes put back by another writer after the two in a row that the fight detector allows; 0 unless the detector is off), `replay_applied` (a scheduled occurrence that restored state did not record, applied on replay), `susp_end` (a suspension that ended after its six hours), the four outcomes of the first poll after a start ("origin unknown" and "manual change", each right or wrong), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
 
 ### 9.3 Mutations
 
@@ -407,7 +451,7 @@ Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes 
 
 ### 9.4 Study sweeps
 
-`outlier` (the SG5 limit 200 to 800, exclusion on and off, with sun), `quantization` (source resolution against `S`: false stale count), `sensor_lag` (cloud delay 0 to 900 s against preset steps), `bias` (0 to 150: time at the clamp), `step` (`L` and `U` against recovery time and minutes of auxiliary heat), `origin` (the fresh-start window of E6, from off to `L + gstep`, with and without `persist_lag`, against the rate of people's changes: the two errors of §8.4's and §8.5's tables). `sensors` gains the least fresh count and the rejoin rule; `occupancy` gains the step limit; `attic` and `safeguards` are split by heat and cool (S30).
+`outlier` (the SG5 limit 200 to 800, exclusion on and off, with sun), `quantization` (source resolution against `S`: false stale count), `sensor_lag` (cloud delay 0 to 900 s against preset steps), `bias` (0 to 150: time at the clamp), `step` (`L` and `U` against recovery time and minutes of auxiliary heat), `origin` (the fresh-start rule of E6: `step`, `both` or `off`, design §4.2; with and without `persist_lag`, against the rate of people's changes and of offset writes: the outcome tables of §8.4 to §8.6). `sensors` gains the least fresh count and the rejoin rule; `occupancy` gains the step limit; `attic` and `safeguards` are split by heat and cool (S30).
 
 ### 9.5 Not on the GPU
 
