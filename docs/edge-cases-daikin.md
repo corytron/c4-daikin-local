@@ -33,7 +33,7 @@ Every claim cites one of these. "Assumed" means no source was found.
 - **Evidence:** `GET /` and `/query/info` carry no MAC (§2.1). The name is picked from a short list (main room, upstairs, downstairs, hallway, bedroom, kitchen, other) [HO, Settings > thermostat > name], so two units can share a name.
 - **Contract today:** **wrong.** DF4 starts only after three failed polls. Here every poll succeeds, so the driver keeps polling and writing to the other unit. Its setpoints are adopted as a person's change (D10). DF7 says duplicates go undetected.
 - **Risk:** highest of all. Control4 silently drives the other floor's equipment, and its targets take that unit's values.
-- **Proposal: automatic stop, no automatic act.** Check every announcement heard (every 2 to 3 min [LA]) and every answer to the driver's own questions. If the pinned MAC is announced at another address, or the polled address is announced with another MAC, writes stop at once: read-only, with the status "identity in doubt". Then DF4's confirm-and-move runs. A change of `name` between polls also suspends writes until an mDNS answer confirms the MAC at that address. The unit at the old address is never adopted.
+- **Proposal: automatic stop, no automatic act.** Check every announcement heard (every 2 to 3 min [LA]) and every answer to the driver's own questions. If the pinned MAC is announced at another address, or the polled address is announced with another MAC, writes stop at once: read-only, with the status "identity in doubt". DF4's confirm-and-move runs only once the pinned address stops answering; while it answers, the driver stays read-only until the dealer picks the row again (as built; whether a swap should heal by itself is open, #55). A change of `name` between polls also suspends writes until an mDNS answer confirms the MAC at that address. The unit at the old address is never adopted.
 - **Probe:** P13: a direct question is needed for a quick check. **Sim:** not in comfortsim, because identity lies outside the engine. It belongs in the discovery module's fixture tests (a swap trace).
 
 ### T3 Renamed at the wall or in the app
@@ -82,7 +82,7 @@ Every claim cites one of these. "Assumed" means no source was found.
 - **Evidence:** records carry a 120 s TTL and are repeated every 2 to 3 min. A goodbye (TTL 0) goes out at a graceful shutdown. Daikin says to treat a service as gone once its TTL passes unseen [LA].
 - **Contract today:** **silent.** DF1 keeps the list current but gives no ageing rule.
 - **Risk:** following the TTL strictly makes the list flap (180 s between repeats against a 120 s TTL). A goodbye during an update reboot would drop the pinned row.
-- **Proposal: automatic.** An unpinned row ages out after three TTLs unseen. The pinned row is never removed by ageing or a goodbye; it shows "not announced since …". A goodbye for the pinned MAC is logged and does not by itself mark the unit offline.
+- **Proposal: automatic.** An unpinned row ages out after three TTLs unseen. The pinned row is never removed by ageing or a goodbye; it shows "not announced since …". A goodbye for the pinned MAC is logged and does not by itself mark the unit offline. A goodbye removes the unpinned row it names; when several rows share that name it removes none, since it does not say which.
 - **Probe:** P13 (the real interval). **Sim:** n/a.
 
 ### T10 One thermostat picked by two instances
