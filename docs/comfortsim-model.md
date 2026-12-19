@@ -527,6 +527,47 @@ Both models rebuilt on §8.9's three answers, with a mutation for each; 35 of 35
 
 Not traced to its cause: one I9/I6 trial under `replace` (the event lies before the printed lines). Not built yet: the remaining sensor draws and trace events of §8.8, and a sensor world of the reference's own.
 
+### 8.11 Stage B fourth run, and the remaining sensor draws (2026-12-19, #15)
+
+Both models rebuilt on §8.10's answers, with a mutation for the message queued at a start; 36 of 36 trip. The judge keeps a press that a poll showed before a late write landed. Parity on the CPU, and on the GPU with every draw family on (37 trials of 1 h), no difference. The suite passes (12 tests, 307 s, in the coordinator's run after the sensor test was brought to §8.10's rule).
+
+60,000 trials of 24 h, `origin` `both`, sensors on, no draw family, trials with at least one break (in brackets: §8.10):
+
+| | measured (41,931) | measured without `persist_lag` (35,725) | wide (18,069) | plain (702) |
+|---|--:|--:|--:|--:|
+| I1, I3, I4, I8, I12, I14 | 0 | 0 | 0 | 0 |
+| I2 | 24 (24) | 4 (4) | 60 (82) | 0 |
+| I5 | 36 (36) | 17 (17) | 52 (57) | 0 |
+| I6 | 153 (153) | 40 (40) | 202 (250) | 0 |
+| I7 | 11 (11) | 0 (0) | 344 (344) | 0 |
+| I9 | 560 (560) | 66 (66) | 478 (478) | 0 |
+| I10 | 25 (33) | 0 (4) | 9 (13) | 0 |
+| I11 | 0 | 0 | 2 (2) | 0 |
+| I13 | 35 (61) | 27 (50) | 13 (26) | 0 |
+
+One more trace: a person pressed a replaced thermostat before its first poll (Y1). Nothing tells that press from the new unit's own setpoints; the engine sends its targets, as E7 says, and the judge now gives the press up and counts it apart (`unseen_press`; design §4.5).
+
+**The remaining sensor draws** are built in the port (the reference replays its deliveries), behind `--draws`, off by default so earlier runs repeat. Each family is drawn in 15% of trials (cloud loss for days: 5%), on one slot unless said. The sizes are the builder's reading of §9.1's rows and are not yet checked against `edge-cases-sensors.md`:
+
+| Draw | What it does |
+|---|---|
+| `low_noise` | No noise on the slot and a 0.5 °F change threshold: a steady room sends almost nothing |
+| `quantized` | Every source in whole °F or in 0.5 °C |
+| `register` | The slot reads 3.00 °C high while the system heats and 2.50 °C low while it cools |
+| `closed_room` | The room drifts by 1.00 to 3.00 °C over 2 h; the sensor reads it truly |
+| `window` | The room falls by 3.00 to 8.00 °C in 20 min, for 30 to 120 min, and recovers in an hour |
+| `feels_like` | Every source carries a bias of 0.40 to 1.00 °C that swings once a day |
+| cloud loss for days | The cloud is out for 3 days from a drawn time |
+| `pet` | Motion in the slot's room in a quarter of the half hours |
+| `blind` | The slot never reports occupied |
+| `flap_occ` | The slot's occupancy flips every 2 to 5 min |
+
+The trace carries the events "slot stale" and "too few sensors".
+
+**The first comfort number.** On each poll with an average: the absolute difference between the manager's average and the true mean of the rooms it used, with the same weights. 20,000 trials of 24 h, measured / wide, in hundredths of °C: 22.7 / 22.4 with no draw family, 28.8 / 28.4 with every family. By family, in the trials that drew it: `feels_like` 52.1 / 52.4, `register` 37.5 / 38.0, `quantized` 30.8 / 29.9; the others within 2 of the rest. A bias the manager cannot see is what costs; a closed room or an open window barely moves this measure because the sensor reads its room truly, which is a limit of the measure, not a finding about those rooms.
+
+With every family on, breaks move little except I13 (measured 13 to 25 trials, most in trials with `quantized`, `low_noise` or `feels_like`) and I5 in trials with the cloud out for days (3 to 11). Neither is traced yet. Also not traced: the 27 I13 trials left on the measured thermostat without `persist_lag` and without draws.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
