@@ -390,6 +390,50 @@ S7 was first reported as "the write was still in the chain"; replaying the trial
 
 Not built: `limits_f` beyond the fixed limit of `round_after_clamp`. Not verified: parity on the GPU with the rule off; the wide profile's breaks with a write lag above `G` (I7 204 trials without `persist_lag`, I2 under `state_lost`), which stand as §8.5's Q3.
 
+### 8.7 Revision 2, stage A, fifth run (2026-12-19, #15)
+
+Both models carry the answers of §8.6. Parity holds on the CPU for the three forms of the fresh-start rule (7,862 events each, no difference) and on the GPU for two; it found one fault of the third run's reference (the second engine was treated as a writer at the wall), now fixed. 25 of 25 mutations trip. The suite passes (11 tests, 202 to 218 s).
+
+**The fresh-start rule, three ways**, over the same 60,000 scenarios of 24 h, trials with at least one break on the measured thermostat (41,931 trials; 35,725 without `persist_lag`):
+
+| | `step` | `both` | `off` | without `persist_lag`: `step` | `both` | `off` |
+|---|--:|--:|--:|--:|--:|--:|
+| I1, I3, I4, I8, I12, I14 | 0 | 0 | 0 | 0 | 0 | 0 |
+| I2 | 89 | 30 | 30 | 11 | 5 | 3 |
+| I5 | 116 | 71 | 69 | 50 | 43 | 43 |
+| I6 | 426 | 239 | 244 | 143 | 111 | 108 |
+| I7 | 10 | 14 | 98 | 4 | 4 | 4 |
+| I9 | 1,307 | 684 | 713 | 250 | 147 | 138 |
+| I10 | 24 | 24 | 24 | 0 | 0 | 0 |
+| I11 | 1 | 1 | 1 | 1 | 1 | 1 |
+
+At the first poll after a start on lagged state, all 60,000 trials, in trials:
+
+| Outcome | `step` | `both` | `off` |
+|---|--:|--:|--:|
+| "origin unknown", the driver's own write (right) | 204 | 158 | 0 |
+| "origin unknown", a lost change taken for offset (wrong) | 912 | 86 | 0 |
+| "manual change", a lost change (right) | 907 | 1,682 | 1,760 |
+| "manual change", the driver's own write (wrong) | 11 | 21 | 178 |
+
+`both` is wrong in 107 trials, `step` in 923, `off` in 178, and the plain trials are clean under `both` and `off`. `both` is the contract's value now (design §4.2), still for the owner to confirm at G1. The fight detector holds on the measured thermostat (`drift` 0).
+
+**What is left under `both`**, on the measured thermostat without `persist_lag`, traced with every poll printed (the coordinator's own replays; the toolkit's `build/trace_mine_*.txt`):
+
+| # | Finding | Breaks | Now |
+|---|---|---|---|
+| U1 | A start on old state (a stall of hours) keeps the targets and takes any difference inside the clamp for offset, also one that only one setpoint shows, or two in opposite directions | I9, I6 under `stall` (52 and 31 trials) | Design: under `both` a doubtful start keeps the targets only when both setpoints are shifted together; otherwise it takes the thermostat's |
+| U2 | A write refused before a restart was forgotten: `dirty` is not persisted, and after the start the thermostat's setpoints are simply what it holds | I5 under `refuse_writes` (20 of 43) | Design: every start sets `dirty`; the first poll sends only when the thermostat does not hold what the engine wants |
+| U3 | A write judged lost stayed a candidate for the base. A press at the wall that landed nearer to the lost write's value than to the held one was measured from the lost write: the wrong direction, and the count of lost writes was cleared, so the same values went out a fourth time | I11, I6 | Design: a lost entry is a candidate only when the poll shows its values |
+| U4 | A Control4 target change and a switch to off inside one poll: the off write was recorded with the held values, not with those of the write still in flight, and the poll after read the difference as a manual change | I7 | Design: when the mode is off the wants are `written` |
+| U5 | A wall change and a Control4 change inside one poll interval: the driver's write goes over a change it never saw, or the change is added on top of the Control4 target | I9, I6 in trials with no world (13 and 11), and under `second_engine` | The judge: a race no rule can settle, counted apart as `c4_race` |
+| U6 | In auto, a setpoint that gave way by one grid step to keep the gap stays there after a press at the wall takes the gap away, until the next write | I5 in trials with no world (3) | The judge: in auto I5 allows one grid step |
+| U7 | A press up and a press down at the wall while offline: the judge moved its target twice and landed on the grid, the driver saw no change | I6 under `refuse_writes` | The judge: a wall change is judged at the poll that shows it, by the net change |
+| U8 | After a unit change to Celsius the world pushed the other setpoint in auto to a whole °F, which is off the Celsius grid | I5 under `unit_flip` (16) | The world: a push lands on the thermostat's current grid |
+| U9 | Under `both`, a press in auto that pushes the other setpoint moves both the same way and is taken for offset when it falls around a restart | I9 under `auto_targets` (30) | Stands: the stated cost of `both` (design §4.7 E6) |
+
+Not built: I11's count starting again on new limits or a new delta (no world changes them yet), `limits_f`. The wide profile's breaks with a write lag above `G` stand as §8.5's Q3.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
@@ -427,7 +471,7 @@ Sensor draws: `resend` (the cloud repeats the last value every 180 s, also after
 
 ### 9.2 Counters and invariants
 
-Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (offset writes put back by another writer after the two in a row that the fight detector allows; 0 unless the detector is off), `replay_applied` (a scheduled occurrence that restored state did not record, applied on replay), `susp_end` (a suspension that ended after its six hours), the four outcomes of the first poll after a start ("origin unknown" and "manual change", each right or wrong), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
+Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (offset writes put back by another writer after the two in a row that the fight detector allows; 0 unless the detector is off), `replay_applied` (a scheduled occurrence that restored state did not record, applied on replay), `susp_end` (a suspension that ended after its six hours), `c4_race` (a wall change and a Control4 change inside one poll interval), the four outcomes of the first poll after a start ("origin unknown" and "manual change", each right or wrong), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
 
 ### 9.3 Mutations
 
