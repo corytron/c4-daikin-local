@@ -79,10 +79,16 @@ local function to_app(name, ...)
 	if not ok then log("error", "core %s failed: %s", name, tostring(err)) end
 end
 
--- The proxy (binding 5001): notifications go out as NOTIFY (API 25_proxy/_6-SendToProxy.md).
+-- The proxy (binding 5001): notifications go out as NOTIFY (API 25_proxy/_6-SendToProxy.md). The fifth argument
+-- is given only as `true`: Director refuses a call whose fifth argument is there and no boolean, nil included
+-- ("5th parameter must be a boolean value", seen on a controller at the first load).
 local proxy = proxy_mod.new({
 	send = function(command, params, allow_empty)
-		C4:SendToProxy(surface.PROXY_BINDING, command, params, "NOTIFY", allow_empty or nil)
+		if allow_empty then
+			C4:SendToProxy(surface.PROXY_BINDING, command, params, "NOTIFY", true)
+		else
+			C4:SendToProxy(surface.PROXY_BINDING, command, params, "NOTIFY")
+		end
 	end,
 	log = say,
 })

@@ -874,9 +874,9 @@
 			</property>
 			<!-- Read-only status (design 6.3): Driver Status is the driver's own, the rest the core's. -->
 			<property>
-				<name>Status</name>
+				<name>Status And Readings</name>
 				<type>LABEL</type>
-				<default>Status</default>
+				<default>Status And Readings</default>
 				<readonly>false</readonly>
 			</property>
 			<property>
