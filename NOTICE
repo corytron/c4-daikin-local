@@ -1,4 +1,4 @@
-c4-daikin-local: Daikin One Local Thermostat (community), a Control4 driver
+c4-daikin-local: Smarter Daikin One Thermostat, a Control4 driver
 for Daikin One thermostats over Daikin's Local API
 Copyright 2026 Cory Fair
 

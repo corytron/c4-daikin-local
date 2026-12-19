@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deploy, record and reconcile the house installation of the Daikin One Local Thermostat driver.
+"""Deploy, record and reconcile the house installation of the Smarter Daikin One Thermostat driver.
 
 Ported from corytron/c4-xbox-driver@d9dbb44 tools/deploy.py, with this project's names, folders
 and private-data rules (docs/scaffold-design.md, section 3).

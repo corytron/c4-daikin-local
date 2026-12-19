@@ -4,7 +4,7 @@
 
 Released {date}.
 
-Install every `.c4z` file of the release through Driver ▸ "Add or Update Driver or Agent…" in Composer Pro, updating every Daikin One Local Thermostat device in place; never delete and re-add one (that loses the thermostat it follows, its sensor slots, its settings and every binding and programming line that names it). Then run File ▸ Refresh Navigators, so that touch screens and the Control4 app pick up the thermostat's controls. When the changes below say the driver's capabilities changed, reboot the controller from System Manager afterwards: on OS 3.x, Composer's "Restart Director?" does not load them.
+Install every `.c4z` file of the release through Driver ▸ "Add or Update Driver or Agent…" in Composer Pro, updating every Smarter Daikin One Thermostat device in place; never delete and re-add one (that loses the thermostat it follows, its sensor slots, its settings and every binding and programming line that names it). Then run File ▸ Refresh Navigators, so that touch screens and the Control4 app pick up the thermostat's controls. When the changes below say the driver's capabilities changed, reboot the controller from System Manager afterwards: on OS 3.x, Composer's "Restart Director?" does not load them.
 
 ### New in build {build}
 
@@ -12,7 +12,7 @@ Install every `.c4z` file of the release through Driver ▸ "Add or Update Drive
 
 ### What you get
 
-- **Daikin One Local Thermostat (community)** driver: a Daikin One thermostat as an ordinary Control4 thermostat, controlled over Daikin's Local API on the local network, with no cloud account in the control path. It holds the house to the average of the room sensors you give it, weighted by occupancy, runs Home / Away / Sleep periods from Control4, and falls back to the thermostat's own reading when its sensors go quiet. What it does in detail, its properties, its actions and what it needs set on the thermostat are in the owner's manual on its Documentation tab.
+- **Smarter Daikin One Thermostat** driver: a Daikin One thermostat as an ordinary Control4 thermostat, controlled over Daikin's Local API on the local network, with no cloud account in the control path. It holds the house to the average of the room sensors you give it, weighted by occupancy, runs Home / Away / Sleep periods from Control4, and falls back to the thermostat's own reading when its sensors go quiet. What it does in detail, its properties, its actions and what it needs set on the thermostat are in the owner's manual on its Documentation tab.
 
 The driver's Documentation tab ends with the full list of releases.
 

@@ -23,7 +23,7 @@ The control logic is developed against a Monte Carlo simulation (`docs/comfortsi
 | Repository | `corytron/c4-daikin-local`, public; project board **10** "Daikin driver" |
 | Local checkout | `~/projects/c4-daikin-local` |
 | Driver directory, package | `src/daikin_local/` → `build/daikin_local.c4z` |
-| Driver name in Composer | "Daikin One Local Thermostat (community)" (working name; design Q10) |
+| Driver name in Composer | "Smarter Daikin One Thermostat" (design D22) |
 | Manufacturer, creator | "Daikin", "corytron (community)" |
 | Lua module prefixes | `common.` (shared, the owner's own code) and `dk.` (this driver, `src/daikin_local/dk/`, empty until G1) |
 | Minimum OS | 3.3.0, as the sibling drivers (design D18) |

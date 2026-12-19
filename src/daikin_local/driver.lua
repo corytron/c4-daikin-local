@@ -1,4 +1,4 @@
--- Daikin One Local Thermostat (community): the driver's entry points.
+-- Smarter Daikin One Thermostat: the driver's entry points.
 -- Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0.
 --
 -- A skeleton (docs/scaffold-design.md section 5): it loads, shows its version and

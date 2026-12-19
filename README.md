@@ -20,7 +20,7 @@
 > else. There is no release. [`docs/status.md`](docs/status.md) says where
 > the work stands.
 
-**Daikin One Local Thermostat (community)** (a working name) will be a
+**Smarter Daikin One Thermostat** will be a
 Control4 DriverWorks driver for the **Daikin One Touch** thermostat, and
 the other Daikin One thermostats, over Daikin's Local API: plain HTTP on the
 local network, no cloud account in the control path. An independent
