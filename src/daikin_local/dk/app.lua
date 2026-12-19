@@ -255,7 +255,8 @@ function App:dispatch(send)
 	end
 	self.last_write = text .. ": sent"
 	self.last_seq = seq
-	self:log("info", "write %s", text)
+	self:log("info", "write %s (average %s, thermostat reads %s)", text, status.deg(self.tavg, units),
+		status.deg(self.tstat, units))
 end
 
 -- Whether a write may go out now: discovery allows it (DF9, DF7, DF11) and, after a different pick, the engine
@@ -279,6 +280,35 @@ function App:settings_seen(poll)
 	end
 end
 
+-- Debug Mode (#63): what a poll showed, as one line with the fields that differ from the last such line; nothing
+-- when nothing changed, so a quiet house logs nothing per poll.
+local SEEN = {
+	{ "tstat", "reads", true }, { "heat", "heat", true }, { "cool", "cool", true }, { "mode", "mode" },
+	{ "state", "state" }, { "fan", "fan" }, { "humidity", "humidity" }, { "average", "average", true },
+}
+
+function App:poll_seen(poll, tavg, used)
+	local last, now, parts = self.seen or {}, {}, {}
+	for _, f in ipairs(SEEN) do
+		local key, v = f[1], poll[f[1]]
+		if key == "average" then
+			v = tavg
+		end
+		now[key] = v
+		if v ~= last[key] then
+			parts[#parts + 1] = f[2] .. " " .. (f[3] and status.deg(v, poll.units) or tostring(v))
+		end
+	end
+	now.used = used
+	if used ~= last.used then
+		parts[#parts + 1] = used and "used by the engine" or "read only"
+	end
+	self.seen = now
+	if #parts > 0 then
+		self:log("debug", "poll: %s", table.concat(parts, ", "))
+	end
+end
+
 function App:on_poll(poll)
 	local t = self:clock()
 	self.disc:poll_result(true, poll)
@@ -291,6 +321,7 @@ function App:on_poll(poll)
 	local tavg = self.sensors:average(t, self.preset, tstat)
 	self.tavg = tavg
 	self:drain()
+	self:poll_seen(poll, tavg, allowed and true or false)
 	if not allowed then
 		-- Read only: the unit answering may not be ours, so its setpoints are not the engine's (DF9).
 		self:log("debug", "poll not used by the engine: %s", tostring(why))
@@ -515,8 +546,11 @@ function App:_sensor_report(slot, value, scale, _info)
 	end
 	if finite(x) then
 		x = floor(conv(x) + 0.5)
+		self:log("debug", "slot %s reports %s", tostring(slot), status.deg(x, self.poll and self.poll.units))
 	else
 		x = value -- not a number: the manager keeps the slot as it was (SG1)
+		self:log("debug", "slot %s: a report that is no number (%s): the slot stays as it was", tostring(slot),
+			tostring(value))
 	end
 	self.sensors:report(t, slot, x)
 	self:drain()

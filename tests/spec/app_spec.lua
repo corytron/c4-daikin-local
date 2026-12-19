@@ -222,6 +222,40 @@ describe("dk.app", function()
 		assert.matches("accepted", w.props["Last Write"])
 	end)
 
+	it("logs at debug level what a poll showed, on change only, each sensor report, and why a write went (#63)", function()
+		local w, core = running(nil, ONE_SLOT)
+		local function lines(pattern)
+			local n, last = 0, nil
+			for _, l in ipairs(w.logs) do
+				if l:find(pattern) then
+					n, last = n + 1, l
+				end
+			end
+			return n, last
+		end
+		local POLL = "^debug dk%.app: poll: "
+		-- The first poll, every field, read only until the identity is confirmed; then the one thing that changed.
+		assert.are.equal(1, (lines(POLL .. "reads 68%.0 °F, heat 68%.0 °F, cool 75%.9 °F, mode 1, .*read only$")))
+		local first, line = lines(POLL)
+		assert.are.equal(2, first)
+		assert.are.equal("debug dk.app: poll: used by the engine", line)
+		w.advance(600) -- twenty polls, nothing changed: no line
+		assert.are.equal(2, (lines(POLL)))
+		w.th.heatSetpoint = 20.6 -- the wall moves one field
+		w.advance(31)
+		local n
+		n, line = lines(POLL)
+		assert.are.equal(3, n)
+		assert.are.equal("debug dk.app: poll: heat 69.1 °F", line)
+		core:sensor_report(1, 66, "F")
+		assert.are.equal(1, (lines("^debug dk%.app: slot 1 reports 66%.0 °F$")))
+		core:sensor_report(1, "n/a", "F")
+		assert.are.equal(1, (lines("^debug dk%.app: slot 1: a report that is no number %(n/a%)")))
+		w.advance(600) -- the room at 66 °F against 68 °F at the wall: the offset write, with what it was decided on
+		assert.are.equal(1, (lines("^info dk%.app: write .* %(average 66%.0 °F, thermostat reads 68%.0 °F%)$")))
+		assert.are.equal(1, (lines(POLL .. "average 66%.0 °F$")))
+	end)
+
 	it("reads a wall press as a manual change and shows it", function()
 		local w, core = running()
 		w.th.heatSetpoint = 20.6 -- 69 °F at the wall
