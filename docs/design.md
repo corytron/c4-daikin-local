@@ -397,7 +397,7 @@ What the simulation and the Lua share, in the units and on the clock of §4.1. T
 
 **Configuration** (starting values): `S` 1800 s; the range 500 to 4500 (SG2); `Dg` 1000 (SG4); `Do` 400 with its exclusion off (SG5); the stuck time `Ts` 21600 s and movement `Ds` 100 with its exclusion off (SG7); rejoin after two reports 180 s apart (SG8); `Nmin` 2 when three or more slots are configured, else 1 (SG10); the occupancy hold 600 s (SG16). Per slot: a weight 0 to 10 and the presets it takes part in. Per preset: the occupancy rule, one of none, triple, only.
 
-**Slot state**, persisted (SG13): `value`, `t_report` (the last accepted report), `t_change` (the last report that changed the value), `occ` with `t_occ` (its last report) and `occ_since` (since when it has its value). Not persisted: `stale`, `rejoin_at`, `asked`, the flags, and the lowest and highest thermostat reading since `t_change`.
+**Slot state**, persisted (SG13): `value`, `t_report` (the last accepted report), `t_change` (the last report that changed the value), `occ` with `t_occ` (its last report) and `occ_since` (since when it has its value), and `occ_eff` (the occupancy that counts). Not persisted: `stale`, `rejoin_at`, `asked`, the flags, and the lowest and highest thermostat reading since `t_change`.
 
 **report(now, slot, x)**: a value from a binding, a variable watch, or the answer to an ask.
 
@@ -414,6 +414,7 @@ What the simulation and the Lua share, in the units and on the clock of §4.1. T
 
 - `now - t_report > S`: `stale = true`, `rejoin_at` cleared, event "slot stale" (one per slot per hour).
 - Otherwise, when `now - t_report >= S / 2` and not `asked`: the source is asked for its value once, `asked = true` (SG6). An answer is a report: a steady room stays fresh, and so does a dead sensor behind a source that still answers with its last value, which is what SG7 is for.
+- `occ_eff` becomes `occ` once `now - occ_since >= 600`: a change either way counts after it has held (SG16).
 - The thermostat's lowest and highest take in its reading when one is present. The slot is flagged "stuck?" when `now - t_change >= Ts` and highest less lowest is at least `Ds` (SG7).
 
 **average(now, preset, tstat)** gives `tavg` or nothing, before every poll of §4.4:
@@ -422,7 +423,7 @@ What the simulation and the Lua share, in the units and on the clock of §4.1. T
 2. *Gross deviation* (SG4): when `tstat` is present, a slot with `abs(value - tstat) > Dg` leaves.
 3. *Exclusions that are switched on*: a slot flagged "stuck?" leaves (SG7). A slot with `abs(value - med) > Do` leaves, where `med` is the median of the other slots still counted, `rmean(a[(n - 1) // 2] + a[n // 2], 2)` over their sorted values, and at least two others are counted (SG5). With the exclusion off the flag is "outlier" and nothing leaves.
 4. *Least number* (SG10): fewer than `Nmin` slots left: nothing, and the event "too few sensors".
-5. *Occupancy* (SG16): a slot is **occupied** when `occ` is true, `now - occ_since >= 600` held it (a change to unoccupied counts after the same hold, so the slot stays occupied until then), and `now - t_occ <= S`. Rule "triple": an occupied slot's weight counts three times. Rule "only": the occupied slots alone, or all that are left when none is occupied.
+5. *Occupancy* (SG16): a slot is **occupied** when `occ_eff` is true and `now - t_occ <= S`. Rule "triple": an occupied slot's weight counts three times. Rule "only": the occupied slots alone, or all that are left when none is occupied.
 6. `tavg = rmean(sum of weight * value, sum of weights)`. A total weight of 0 is nothing (SG11).
 
 **start(now, persisted, age)** (SG13, E15): the slots are restored; `t_report`, `t_change`, `t_occ` and `occ_since` move back by `age`, the wall clock's time the state is old. An unknown `age` makes every slot `stale`. Every source is asked once at start; an answer equal to the persisted value keeps `t_change`, by rule 3.
