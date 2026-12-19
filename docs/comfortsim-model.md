@@ -568,6 +568,43 @@ The trace carries the events "slot stale" and "too few sensors".
 
 With every family on, breaks move little except I13 (measured 13 to 25 trials, most in trials with `quantized`, `low_noise` or `feels_like`) and I5 in trials with the cloud out for days (3 to 11). Neither is traced yet. Also not traced: the 27 I13 trials left on the measured thermostat without `persist_lag` and without draws.
 
+### 8.12 Stage B fifth run: the draw sizes, and a write sent twice (2026-12-19, #15)
+
+Both judges give up a press on a newly picked thermostat before its first poll (§8.11, Y1). Parity on the CPU, 74 trials of 3 h: 16,957 events without the draws and 19,011 with every family on, no difference. On the GPU with every family on, 37 trials of 1 h, no difference; 36 of 36 mutations trip. The suite passes (12 tests, 303 s, the builder's run).
+
+**The draw sizes against the catalogue.** Seven of the ten families were not the catalogue's and now are. This table replaces §8.11's:
+
+| Draw | Catalogue row | Size now |
+|---|---|---|
+| `low_noise` | S8 | Noise of sd 0 to 2 cC, report on change, no threshold |
+| `quantized` | S7 | Whole °F or 0.5 °C (unchanged) |
+| `register` | S27 | The slot reads `k` high while the system heats and `k` low while it cools, `k` drawn 0 to 3.00 °C |
+| `closed_room` | S29 | The room gets no share of the equipment's output for 2 to 8 h (the catalogue says "hours"; the 2 to 8 is the builder's) |
+| `window` | S28 | A step of -3.00 to -8.00 °C in the room for 10 to 90 min |
+| `feels_like` | S24 | Every source carries a bias that goes from 0 to `A` and back over a day, `A` drawn 0 to 150 cC |
+| cloud loss for days | S12 | 3 days (the catalogue gives no number; unchanged) |
+| `pet` | S39 | The slot's room is always occupied |
+| `blind` | S40 | The slot never reports occupied (unchanged) |
+| `flap_occ` | S41 | The slot's occupancy flips with a dwell of 10 to 120 s |
+
+**The comfort number again**, 20,000 trials of 24 h, measured / wide, in hundredths of °C: 22.7 / 22.4 with no draw family, 27.6 / 27.3 with every family (28.8 / 28.4 at §8.11's sizes). By family, in the trials that drew it: `feels_like` 49.2 / 50.6 against 23.8 / 23.6 in the trials without it, `register` 32.0 / 31.7, `quantized` 29.9 / 28.7; the others within 1 of the rest, except that the measured trials with the cloud out for days read 2.4 lower. A bias common to every sensor is still what costs.
+
+Breaks with every family on, trials, no draw to every family: measured I13 13 to 17, wide I13 2 to 6 (in the `quantized` trials of both profiles 2 to 11); I5 in the trials with the cloud out for days 2 to 9; wide I7 109 to 126. At the catalogue's sizes `low_noise` and `feels_like` no longer raise I13.
+
+**The reference's own sensor world.** Run alone, the reference now draws every delivery itself. 2,000 trials of 24 h with every family on, against the port: I13 in 0.21% of the measured trials on both sides, none on wide, the comfort number 27.13 against 27.14 (measured) and 25.85 on both (wide). The two worlds take their draws from the same hashes, so this shows that the reference builds the same world in its own arithmetic. It is not two independent samples, and I12 is 0 on both sides, so it says nothing about I12 (the mutation that removes the plausibility test trips I12 in 238 of 256 trials).
+
+**Traces.** Every poll and every slot printed; the trials with the cloud out for days and the state-lost trial were replayed in full by the coordinator, which changed two of the builder's readings (Z3).
+
+| # | What the trace showed | Answer |
+|---|---|---|
+| Z1 | The persisted state was lost at a restart. A dead sensor whose value is re-sent stays in the average past `Ts` of its real last change, because the manager's change time and thermostat range started again at that start. | Judge. With nothing persisted the manager cannot know more; the judge's clock starts again with it (design I13). |
+| Z2 | A sensor whose value does not change (stuck, or `quantized` or `low_noise` in a steady room) sends nothing. Its asks at `S / 2` are answered, so it stays fresh, as §5.2 says. When it then dies, the judge counted `S` from its last delivery, hours back. | Judge. An answered ask is a report (design I13 now says so). All three no-draw I13 traces and both draw traces are Z1 or Z2. |
+| Z3 | **A write sent twice.** On a thermostat slower than `G`, the driver judges a write lost and sends it again; both copies land, a minute apart. In one trial another writer raised heat between the two landings; the engine adopted the change, the second copy then overwrote it at the thermostat, and the engine read that as a second manual change and moved the target back. The change was lost and a manual change was reported that nobody made (I7). With the cloud out for days the same trial also breaks I5 for the rest of the day, which is all the I5 rise is in that trial. In another trial a press landed between the send and the first landing, on the value in flight; the base is ambiguous there and the tie rule stands. | Rule (design §4.4 step 3, E14). After the first landing of a write that went out twice, one copy stays in the chain as `lost` for `2 G`. A `lost` entry is a candidate only when the poll shows its values and not `held`'s. A `lost` entry found as the base sets `dirty`. The second landing is then recognised, and the wants are sent again. The builder had read the first trial as the fail-safe not running and the second as the judge taking a press off twice; neither is so. |
+| Z4 | The cloud out for days and a unit flip. The thermostat converted its heat setpoint to 18.0 °C; the grid point of the person's target on the new grid is 17.5 °C, and with no fresh sensor no write followed. | Judge. E2 already says a flip starts no write; I5 now allows one step of the new grid until the next write. The cost is known: Control4 and the wall can differ by one step after a flip until something is sent, which with averaging off is until the next target change. |
+| Z5 | The reference alone shares the port's hashes. | Next run: its own hash sites, so the comparison is a statistical one. |
+
+**For the design review (G1).** Z2 sharpens the question of the stuck exclusion's default. A bound source is asked at `S / 2`, and a source that answers with its last value keeps a dead sensor fresh for ever. So `S` protects only against a source that stops answering; a dead sensor behind a source that still answers is caught by the stuck detector alone, and with the exclusion off it is only flagged.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
