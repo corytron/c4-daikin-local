@@ -28,6 +28,6 @@ The stock cloud driver controls the thermostat, as before. It stays until cut-ov
 - #4 What the ecobee Remote Sensor driver exposes in Composer (K5, Q3).
 - #5 Questions for the owner (Q8 to Q10).
 - #5 also: Q11 (default hold) and Q12 (the proposed edge-case decisions).
-- #15 Engine revision 2: written into design §4 (2026-12-18); the simulation is being rebuilt on it, the engine first, then the sensors. Two runs of the engine are in ([`comfortsim-model.md`](comfortsim-model.md) §8.3, §8.4): a quiet house is clean of false manual changes; three worlds (a second writer, a unit change at the wall, auxiliary heat) are still to build.
+- #15 Engine revision 2: written into design §4 (2026-12-18); the simulation is being rebuilt on it, the engine first, then the sensors. Three runs of the engine are in ([`comfortsim-model.md`](comfortsim-model.md) §8.3 to §8.5), with every planned world: a quiet house is clean but for one family, which is the fresh-start rule's own cost. Still open: that rule (measured with and without at the next run), one I1 break to trace, and the simulation's speed.
 - #16 Controller checks C1 to C13 before the driver XML.
 - #8 Find the thermostat by mDNS, select it, follow its address (design §3.1).

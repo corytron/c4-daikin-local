@@ -268,7 +268,7 @@ Not traced yet: the breaks in trials with no world at all (2,096 trials: I2 11, 
 
 ### 8.4 Revision 2, stage A, second run (2026-12-18, #15)
 
-Both models carry the answers of §8.3, and a twelfth world, `actions` (the driver's actions "Take targets from the thermostat" and "Return the thermostat to my targets", one of each in 5% of trials). Still not built: `second_engine`, `unit_flip`, `aux_stage`, and so not `static_grid` and `no_fight_detector`; the suspension is exercised only by chance and `resume` not at all. Parity holds on the CPU (24 trials of 3 h with every world and mutation on: 5,517 events, no difference); the port on the GPU was compared with its own eager run, not with the reference. 23 of 23 mutations trip in the suite's run (256 trials of 24 h each); the short table of 41 trials misses `wall_clock`. The suite passes (11 tests) and takes 13 to 14 minutes, which is too long to run at every change.
+Both models carry the answers of §8.3, and a twelfth world, `actions` (the driver's actions "Take targets from the thermostat" and "Return the thermostat to my targets", one of each in 5% of trials). Still not built: `second_engine`, `unit_flip`, `aux_stage`, and so not `static_grid` and `no_fight_detector`; the suspension is exercised only by chance and `resume` not at all. Parity holds on the CPU (24 trials of 3 h with every world and mutation on: 5,517 events, no difference); the port on the GPU was compared with its own eager run, not with the reference. 23 of 23 mutations trip in the suite's run (256 trials of 24 h each); the short table of 41 trials misses `wall_clock`. The suite passes (11 tests) and takes 8 to 14 minutes with the host's load, which is too long to run at every change.
 
 The clean run, 150,000 trials of 24 h, trials with at least one break; "plain" is the 2,004 trials with no world, no lag above `G`, no failure, no schedule and no tight presets:
 
@@ -309,6 +309,43 @@ The other answers (design §4, the same pull request): a doubtful start that tak
 
 Not traced yet: I10 under `replay` (338 trials), I8 (38), I11 (6), and the wide profile's remaining I7 (847, mostly with a write lag above `G`). One GPU turn took about 180 s at 8,000 trials on a loaded host; the default goes to 3,000.
 
+### 8.5 Revision 2, stage A, third run (2026-12-19, #15)
+
+Both models carry the answers of §8.4, and the three worlds that were missing: `second_engine` (another writer that puts the driver's writes back, or changes a setpoint twelve times an hour; half of its trials send `resume`), `unit_flip` (the wall changes to Celsius) and `aux_stage` (auxiliary heat runs while the heat setpoint is 2 to 4 °F above the reading; its minutes are counted). Parity holds on the CPU (26 trials of 2 h with every world and mutation on: 3,958 events, no difference) and now on the GPU against the reference too. 25 of 25 mutations trip, `static_grid` and `no_fight_detector` among them; `chain_not_persisted` trips weakly (6 trials in 200). The suite passes (11 tests, about 8 minutes).
+
+The clean run is 60,000 trials of 24 h (the first 60,000 scenarios of the earlier runs), trials with at least one break; the second run's column is its 150,000 scaled to 60,000:
+
+| | measured | wide | second run, scaled | plain (701) |
+|---|--:|--:|--:|--:|
+| I3, I4, I12, I14 | 0 | 0 | 0 | 0 |
+| I1 | 1 | 0 | 0 | 0 |
+| I2 | 123 | 105 | 1,136 | 0 |
+| I5 | 257 | 151 | 558 | 0 |
+| I6 | 503 | 418 | 4,788 | 1 |
+| I7 | 10 | 368 | 347 | 0 |
+| I8 | 11 | 3 | 15 | 0 |
+| I9 | 1,452 | 887 | 5,146 | 3 |
+| I10 | 112 | 41 | 168 | 0 |
+| I11 | 2 | 0 | 2 | 0 |
+
+A quiet house: of the 1,818 plain trials of the 150,000 scenarios, I2 breaks in 1, I6 in 2, I9 in 4, and nothing else. They are one family, Q1 below.
+
+| # | Finding | Breaks | Design §4 now |
+|---|---|---|---|
+| Q1 | A change at the wall in the seconds between a planned restart and its first poll, small enough to be one offset step, is read as "origin unknown" and taken for offset | I6, I9 (the plain trials' last family) | It is E6's stated cost, which I6 excepted only for "while the driver was not running"; the exception now runs to the first poll after the start. The rule itself is the open question below |
+| Q2 | The lagged or old table carries an older `last_occurrence`, so the proxy's replay of the newest scheduled occurrence is new to the engine: it is applied and clears a hold set after the save | I10 (128 of 153 trials are in `replay`) | Stands: the engine cannot tell it from an occurrence it missed. I10 says so, and the run counts it apart |
+| Q3 | A write lost from disk that lands after the first poll (write lag above `G`) is read as a manual change | I7 on the wide profile (247 of 368) | Stands: only a thermostat slower than `G` shows it |
+| Q4 | The judge took "in flight" as a write the world had not landed; the engine sends over a write that the thermostat silently dropped, which is right | I8 | I8 defines "in flight" from the driver's side |
+| Q5 | While suspended, Control4's own target writes still go out and the second writer puts each back; the `drift` counter counted those | `drift` (4 trials) | The detector worked. `drift` counts put-backs of offset writes only (§9.2) |
+
+**The fresh-start rule (E6) is the largest source of what is left**: `persist_lag` holds 1,722 of the 2,339 trials that break I9, 492 of 921 for I6 and 169 of 378 for I7. Its outcomes at the first poll, in trials: "origin unknown" right 203, wrong 910; "manual change" right 905, wrong 11. And Q1 shows the other side: when persisted state does not lag, the driver's own writes are all in the chain, and the rule can only take a person's change for offset. So the rule earns its place only if a controller can lose the last save, and then only if the driver's own writes are lost more often than people's changes. The next run measures the same scenarios with the rule switched off (§9.4 `origin`); the controller check is #16. The choice goes to G1 with both numbers.
+
+Also answered (the same pull request): `resume` with nothing suspended does nothing; I6's judgment ends at the next write; every "targets taken from the thermostat" re-bases the judge's target, and one with no cause is an I10 break.
+
+Not traced: I1 (1 trial, with `unit_flip` and `replay`), which must be 0; I11 (2 trials); I5 under `replace` (134 of 3,032 trials) and `second_engine` (89); what breaks I2, I6 and I9 outside `persist_lag`. The suspension's end after six hours runs by construction and has no counter yet.
+
+**Speed.** This run made 370 trial-hours a second, against about 2,100 in the first run: the GPU is nearly idle (41 MiB) and the cost is the per-tick overhead, which small chunks multiply; a GPU turn still took about 195 s. The fix is to cut a run by simulated time, not by trials: large chunks, each GPU turn a slice of the day. It comes before the study, which needs many runs.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
@@ -346,7 +383,7 @@ Sensor draws: `resend` (the cloud repeats the last value every 180 s, also after
 
 ### 9.2 Counters and invariants
 
-Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (movement of the targets not traced to a person), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
+Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes on an implausible poll; must be 0), `drift` (offset writes put back by another writer after the two in a row that the fight detector allows; 0 unless the detector is off), `schedule_adopted`, minutes of auxiliary heat, false stale events per sensor per day.
 
 ### 9.3 Mutations
 
@@ -370,7 +407,7 @@ Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes 
 
 ### 9.4 Study sweeps
 
-`outlier` (the SG5 limit 200 to 800, exclusion on and off, with sun), `quantization` (source resolution against `S`: false stale count), `sensor_lag` (cloud delay 0 to 900 s against preset steps), `bias` (0 to 150: time at the clamp), `step` (`L` and `U` against recovery time and minutes of auxiliary heat), `origin` (the fresh-start window of E6, from off to `L + gstep`, against the rate of people's changes: the two errors of §8.4's table). `sensors` gains the least fresh count and the rejoin rule; `occupancy` gains the step limit; `attic` and `safeguards` are split by heat and cool (S30).
+`outlier` (the SG5 limit 200 to 800, exclusion on and off, with sun), `quantization` (source resolution against `S`: false stale count), `sensor_lag` (cloud delay 0 to 900 s against preset steps), `bias` (0 to 150: time at the clamp), `step` (`L` and `U` against recovery time and minutes of auxiliary heat), `origin` (the fresh-start window of E6, from off to `L + gstep`, with and without `persist_lag`, against the rate of people's changes: the two errors of §8.4's and §8.5's tables). `sensors` gains the least fresh count and the rejoin rule; `occupancy` gains the step limit; `attic` and `safeguards` are split by heat and cool (S30).
 
 ### 9.5 Not on the GPU
 
