@@ -8,6 +8,7 @@
 --   local engine = require("dk.engine")
 --   local e = engine.new(config)                      -- §4.2; missing keys take the starting values
 --   local send, reports = e:poll(now, mode, heat, cool, tstat, limits, delta, units, tavg)
+--   e:set_config(config)                              -- §4.2 values for a running engine; its state is kept
 --
 -- Every event returns `send` (nil, or {heat = cC, cool = cC, mode = m or nil}: one /control write; with
 -- mode 0 the client sends the mode alone, §4.4 send step 6) and `reports`, a list of report names in the
@@ -106,7 +107,8 @@ local function reset(s, now)
 	s.lman = now
 end
 
-function engine.new(config)
+-- The configuration of §4.2 into the engine's fields; nothing of its state is touched.
+local function configure(s, config)
 	local cfg = {}
 	for k, v in pairs(engine.DEFAULTS) do
 		cfg[k] = v
@@ -114,19 +116,31 @@ function engine.new(config)
 	for k, v in pairs(config or {}) do
 		cfg[k] = v
 	end
-	local s = setmetatable({}, Engine)
+	local origin = type(cfg.origin) == "number" and cfg.origin or ORIGINS[cfg.origin]
+	assert(origin, "origin is off, step or both")
+	assert(cfg.steps == "fine" or cfg.steps == "whole", "steps is fine or whole")
 	s.C, s.W, s.B, s.P, s.L, s.U = cfg.C, cfg.W, cfg.B, cfg.P, cfg.L, cfg.U
 	s.G, s.tol, s.Fn, s.R = cfg.G, cfg.tol, cfg.Fn, cfg.R
 	s.avg, s.eheat = cfg.averaging and true or false, cfg.eheat_offset and true or false
-	s.origin = type(cfg.origin) == "number" and cfg.origin or ORIGINS[cfg.origin]
-	assert(s.origin, "origin is off, step or both")
+	s.origin = origin
 	s.fixed_grid = cfg.grid ~= "follow" and cfg.grid or nil
-	assert(cfg.steps == "fine" or cfg.steps == "whole", "steps is fine or whole")
 	s.fine = cfg.steps == "fine" -- on a Fahrenheit display what is sent lies on the tenths of a degree C (D30)
 	-- model: the six-entry ring of the manual changes holds Fn + 1 times, enough to see "more than Fn"
 	s.mt_keep = max(5, cfg.Fn + 1)
+end
+
+function engine.new(config)
+	local s = setmetatable({}, Engine)
+	configure(s, config)
 	reset(s, 0)
 	return s
+end
+
+-- A new configuration (§4.2) for a running engine: its state, the back-off of E4 included, is kept; the new values
+-- apply from the next event. A bad configuration raises before anything changes.
+function Engine:set_config(config)
+	configure(setmetatable({}, Engine), config) -- checked first
+	configure(self, config)
 end
 
 -- The grids (§4.1), on the engine's current units; no units yet is the Celsius grid (model: un = -1).

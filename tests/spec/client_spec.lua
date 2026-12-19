@@ -467,6 +467,34 @@ describe("dk.client queue", function()
 		assert.same({ { result = "ok" } }, h.writes) -- one answer: the replaced write has none
 	end)
 
+	it("drops a waiting write, unsent, when may_write says no as it leaves the queue (DF9, E7)", function()
+		local allowed = true
+		local h = harness({ may_write = function() return allowed end })
+		h.c:start()
+		h.good(50)
+		h.clock.advance(10)
+		h.c:write({ heat = 2000, cool = 2220 })
+		allowed = false -- writes stop inside the settle time
+		h.clock.advance(3)
+		assert.equal(1, #h.reqs) -- only the poll: no POST
+		assert.same({ { result = "failed", reason = "not allowed" } }, h.writes)
+		assert.same({ { seq = 1, latest = true } }, h.wseq)
+		allowed = true
+		h.c:write({ heat = 2050, cool = 2220 })
+		h.clock.advance(3)
+		assert.equal("POST", h.last().method)
+		h.answer(200, "")
+		h.c:write({ heat = 2100, cool = 2220 })
+		h.c._may_write = function() error("boom") end -- a raising answer counts as no
+		h.clock.advance(5)
+		local posts = 0
+		for _, r in ipairs(h.reqs) do
+			posts = posts + (r.method == "POST" and 1 or 0)
+		end
+		assert.equal(1, posts)
+		assert.same({ result = "failed", reason = "not allowed" }, h.writes[#h.writes])
+	end)
+
 	it("polls once more 3 s after a write (D11)", function()
 		local h = harness({ settle = 0 })
 		h.c:start()
