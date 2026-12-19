@@ -392,7 +392,7 @@ Starting values, for the study to move. "Offered" means a status, an event or a 
 | SG5 | A reading far from the median of the other fresh slots is flagged "outlier" (direct sun). Leaving it out is a property, off. | offered | S5, S26 | 400 |
 | SG6 | Two ages per slot: since the last report and since the last change. Freshness uses the source's own liveness where it has one and the report age; a room that is simply steady is not stale. At age `S/2` a bound source is asked for its value once; an answer refreshes the age. | automatic | S8, S9, S20, S23, K39 | `S` 1800 s |
 | SG7 | A stuck detector: no change for a long time while the thermostat or another fresh sensor moved. The slot shows "stuck?" and an event fires. Leaving it out is a property, off, until the first real data. | offered | S9, S10, S17 | 6 h, 100 |
-| SG8 | A stale slot rejoins after two reports some time apart; slot events are limited to one per slot per hour; "no fresh sensors" repeats daily while it lasts, with since when. | automatic | S12, S16, S18, S25 | 2 reports, 180 s |
+| SG8 | A stale slot rejoins after two reports some time apart; slot events are limited to one of each kind per slot per hour; "no fresh sensors" repeats daily while it lasts, with since when. | automatic | S12, S16, S18, S25 | 2 reports, 180 s |
 | SG9 | The step limit of §4.7 E5. | automatic | S15, S38, S42 | 100 |
 | SG10 | A least number of fresh sensors; below it the target is 0 and an event fires, so one remaining sensor does not steer alone. | offered | S35 | 2 with three or more slots configured, else 1 |
 | SG11 | Whole-number weights, 0 leaves the slot out, a zero total is no fresh sensor; a non-finite value never reaches the engine. | automatic | S34 | 0 to 10 |
@@ -424,11 +424,11 @@ What the simulation and the Lua share, in the units and on the clock of §4.1. T
 
 **occupancy(now, slot, o)**: `t_occ = now`; if `o` is not `occ`: `occ = o`, `occ_since = now`.
 
-**unavailable(now, slot)** (SG14): `stale = true` at once; `rejoin_at` is cleared.
+**unavailable(now, slot)** (SG14): `stale = true` at once; `rejoin_at` is cleared; event "slot stale" when the slot was not stale already.
 
 **tick(now)**, every poll interval, before `average`, per slot with a `value`:
 
-- `now - t_report > S`: `stale = true`, `rejoin_at` cleared, event "slot stale" (one per slot per hour).
+- `now - t_report > S`: `stale = true`, `rejoin_at` cleared, event "slot stale" when the slot was not stale already.
 - Otherwise, when `now - t_report >= S / 2` and not `asked`: the source is asked for its value once, `asked = true` (SG6). An answer is a report: a steady room stays fresh, and so does a dead sensor behind a source that still answers with its last value, which is what SG7 is for.
 - `occ_eff` becomes `occ` once `now - occ_since >= 600`: a change either way counts after it has held (SG16).
 - The thermostat's lowest and highest take in its reading when one is present: the reading of the last processed poll, and none from a start, an `offline` or a `bad_poll` until a poll is processed. The slot is flagged "stuck?" when `now - t_change >= Ts` and highest less lowest is at least `Ds` (SG7).
@@ -441,6 +441,8 @@ What the simulation and the Lua share, in the units and on the clock of §4.1. T
 4. *Least number* (SG10): fewer than `Nmin` slots left: nothing, and the event "too few sensors".
 5. *Occupancy* (SG16): a slot is **occupied** when `occ_eff` is true and `now - t_occ <= S`. Rule "triple": an occupied slot's weight counts three times. Rule "only": the occupied slots alone, or all that are left when none is occupied.
 6. `tavg = rmean(sum of weight * value, sum of weights)`. A total weight of 0 is nothing (SG11).
+
+**Events.** The manager hands the driver a list: per slot "slot stale" (by age or by `unavailable`), "slot recovered" (rule 4 of a report ends `stale`), and "implausible", "stuck?" and "outlier" when the flag rises, each limited to one of its kind per slot per hour (SG8); and "too few sensors" (step 4 of `average`) when it begins, at most once an hour, and once a day while it lasts, with the count and since when. A slot without configuration holds no state: its messages are dropped, and a saved state gives it nothing back. Control4's "no fresh sensors" event follows the engine's report of that name (§4.4); "too few sensors" is the reason the status shows.
 
 **gap(now, lost)** [E9]: a tick came after a real gap above three poll intervals, of which the engine's clock counted three; `lost` is the rest. Every slot's `t_report`, `t_change`, `t_occ` and `occ_since` move back by `lost`. A report or an occupancy message processed from then until the next tick is recorded as of `now - lost`: it may have waited through the gap, and nothing in it says when it was sent. At that next tick every source is asked once, and the answers count as they come. The engine's own windows do not move with a gap; a sensor's age must, or a reading hours old after a stall would count as fresh. A clock set forward looks the same to this rule and costs little: the slots go stale and the answers bring them back.
 
