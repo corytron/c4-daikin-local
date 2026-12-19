@@ -8,6 +8,7 @@
 -- any thermostat.
 
 local dispatch = require("common.dispatch")
+local common_log = require("common.log")
 local surface = require("dk.surface")
 local proxy_mod = require("dk.proxy")
 local slots_mod = require("dk.slots")
@@ -101,20 +102,30 @@ local function own_devices()
 end
 
 local slots = slots_mod.new({
+	-- SG15: the variable is looked up first (API 36_variable/_5: nil when the device or variable is not found);
+	-- the register's pcall stays a second check.
+	exists = function(dev, var)
+		local ok, value = pcall(C4.GetDeviceVariable, C4, dev, var)
+		return ok and value ~= nil
+	end,
 	register = function(dev, var) return (pcall(C4.RegisterVariableListener, C4, dev, var)) end,
 	unregister = function(dev, var) pcall(C4.UnregisterVariableListener, C4, dev, var) end,
 	own = own_devices,
 	log = say,
 })
 
+-- A repeat of a watched value (the hourly re-check, an ask's re-read) goes to the core only when the value moved,
+-- and then with the reserved info { last_known = true } (SG14; app.lua header).
 local function slot_event(e)
 	if not e then return end
 	if e.kind == "value" then
-		to_app("sensor_report", e.slot, e.value, e.scale)
+		e = slots:gate(e)
+		if not e then return end
+		to_app("sensor_report", e.slot, e.value, e.scale, e.last_known and { last_known = true } or nil)
 	elseif e.kind == "occupancy" then
 		to_app("sensor_occupancy", e.slot, e.value)
 	elseif e.kind == "unavailable" then
-		to_app("sensor_unavailable", e.slot)
+		to_app("sensor_unavailable", e.slot, e.why) -- the core fires "Sensor Source Missing" (SG15)
 	end
 end
 
@@ -137,7 +148,7 @@ local function ask_sensor(n)
 	if not dev then return end
 	pcall(C4.SetTimer, C4, 10, function()
 		local ok, value = pcall(C4.GetDeviceVariable, C4, dev, var)
-		if ok and value ~= nil then slot_event(slots:watched(dev, var, value)) end
+		if ok and value ~= nil then slot_event(slots:watched(dev, var, value, true)) end
 	end)
 end
 
@@ -149,9 +160,14 @@ end
 
 -- Routes ---------------------------------------------------------------------------------------------------------
 
+local proxy_routes = dispatch.binding(surface.PROXY_BINDING)
 for command in pairs(proxy_mod.HANDLED) do
-	dispatch.binding(surface.PROXY_BINDING)[command] = function(_, params) proxy:received(command, params) end
+	proxy_routes[command] = function(_, params) proxy:received(command, params) end
 end
+-- Any other command on the proxy's binding: one info line per name (dk/proxy.lua), not dispatch's debug line.
+setmetatable(proxy_routes, { __index = function(_, command)
+	return function(_, params) proxy:received(command, params) end
+end })
 for n = 1, slots_mod.COUNT do
 	local handlers = dispatch.binding(slots_mod.binding_of_slot(n))
 	for _, command in ipairs({ "VALUE_INITIALIZE", "VALUE_CHANGED", "VALUE_UNAVAILABLE" }) do
@@ -164,7 +180,11 @@ for _, name in ipairs(surface.COMMANDS) do
 	dispatch.commands[key] = fn
 	dispatch.actions[key] = fn
 end
-dispatch.properties["Debug_Mode"] = function(value) debug_on = value == "On" end
+local function set_debug(value)
+	debug_on = value == "On"
+	common_log.set_debug(debug_on) -- common.dispatch's lines too
+end
+dispatch.properties["Debug_Mode"] = set_debug
 -- Dev Server: host:port of tools/devserver.py; empty stops the loop. A value set before late init
 -- waits for it (the loop starts last there).
 dispatch.properties["Dev_Server"] = function()
@@ -175,7 +195,7 @@ end
 -- Entry points -------------------------------------------------------------------------------------------------
 
 function OnDriverInit()
-	debug_on = Properties["Debug Mode"] == "On"
+	set_debug(Properties["Debug Mode"])
 	-- A release build locks the Lua command window (as the Hue and Apple TV drivers do; AllowExecute:
 	-- API 22_miscellaneous/_2-AllowExecute.md, callable in OnDriverInit). A dev build keeps the
 	-- window: tools/build.sh --dev appends the call that opens it.
@@ -193,9 +213,9 @@ function OnDriverInit()
 	end
 end
 
-function OnDriverLateInit()
+local function late_init()
 	local version = C4:GetDriverConfigInfo("version")
-	C4:UpdateProperty("Driver Version", build_kind == "dev" and (version .. "-dev") or version)
+	C4:UpdateProperty("Driver Version", build_kind == "dev" and (tostring(version) .. "-dev") or version)
 	-- Capabilities, then state, CONNECTION false until the core reports a good poll (K9, K10, K13).
 	proxy:refresh()
 	if app_mod then
@@ -234,6 +254,15 @@ function OnDriverLateInit()
 	if devloop and dev_server() ~= "" then devloop.start(dev_server()) end
 end
 
+-- Guarded like the other entry points: a raise is logged and shown in Driver Status.
+function OnDriverLateInit()
+	local ok, err = pcall(late_init)
+	if not ok then
+		log("error", "late init failed: %s", tostring(err))
+		status("late init failed: " .. tostring(err):sub(1, 80))
+	end
+end
+
 function OnDriverDestroyed(strDIT)
 	log("info", "driver stopping (%s)", tostring(strDIT or "removed"))
 	to_app("stop")
@@ -241,10 +270,10 @@ function OnDriverDestroyed(strDIT)
 	if devloop then pcall(devloop.stop) end
 end
 
--- Deleted from the project (K12, design 4.7 E12): one best-effort write of the targets, before the stop that
--- OnDriverDestroyed brings (API 22_miscellaneous/_26, _24).
+-- Deleted from the project (K12, design 4.7 E12): the core's remove() sends one best-effort write of the targets
+-- and stops by itself (API 22_miscellaneous/_26, _24); OnDriverDestroyed still calls stop().
 function OnDriverRemovedFromProject()
-	to_app("command", surface.REMOVED_COMMAND, {})
+	to_app("remove")
 end
 
 -- "Slot N ..." properties are parsed by one pattern (K47); the rest go through dispatch; all reach the core.

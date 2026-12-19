@@ -49,14 +49,12 @@ local floor = math.floor
 
 -- Conversions (design 4.1) --------------------------------------------------------------------------------------
 
--- A whole °F in the tenths of a degree C the thermostat holds: c(F) of design 4.1.
+-- A °F value in the cC the core speaks: c(F) of design 4.1 for the nearest whole °F (D30). Any decimal is
+-- rounded first, half up: the proxy derives its FAHRENHEIT string from tenths of a kelvin (TS 130/_200), so a
+-- whole degree can arrive as "71.99" or "72.04", and programming may send "70.5".
 function proxy.c_of_f(f)
 	local whole = floor(f + 0.5)
-	if math.abs(f - whole) < 0.01 then
-		return floor(((whole - 32) * 100 + 9) / 18) * 10
-	end
-	-- Not a whole degree (programming may send one): the nearest cC.
-	return floor((f - 32) * 500 / 9 + 0.5)
+	return floor(((whole - 32) * 100 + 9) / 18) * 10
 end
 
 -- The whole °F a cC value shows as: F(v) of design 4.1.
@@ -67,6 +65,11 @@ end
 -- A Celsius number as given (text or number) to cC, round half up (design 4.1's edge rule).
 function proxy.cc_of_c(c)
 	return floor(c * 100 + 0.5)
+end
+
+-- A cC value on the 0.5 °C grid, half up (the Celsius setpoint resolution, driver.xml).
+function proxy.snap_c(cc)
+	return floor((cc + STEP_C / 2) / STEP_C) * STEP_C
 end
 
 -- Limits inward on each scale (K27): the whole °F whose grid point lies at or inside the limit, the whole °C
@@ -110,7 +113,8 @@ function proxy.new(opts)
 		app = nil,
 		held = {},       -- what the core last told us, in its units
 		sent = {},       -- what Navigator was last sent, by key, as text
-		unknown_logged = {},
+		unknown_logged = {}, -- states logged once
+		unknown = {},        -- proxy commands logged once
 	}, P)
 	self.ui = self:make_ui()
 	return self
@@ -158,11 +162,10 @@ end
 
 local function scale_word(s) return s == "C" and "CELSIUS" or "FAHRENHEIT" end
 
--- A cC value as the proxy's scale shows it.
-function P:shown(cc, for_temperature)
+-- A cC value as the proxy's scale shows it: whole °F, or the 0.5 °C grid (both resolutions, driver.xml).
+function P:shown(cc)
 	if self:scale() == "F" then return num_text(proxy.f_of_c(cc)) end
-	if for_temperature then return num_text(floor((2 * cc + STEP_C) / (2 * STEP_C)) * STEP_C / 100) end
-	return num_text(cc / 100)
+	return num_text(proxy.snap_c(cc) / 100)
 end
 
 -- Out: the core's ui -------------------------------------------------------------------------------------------
@@ -174,7 +177,7 @@ end
 function P:send_temperature()
 	local cc = self.held.temperature
 	if cc == nil then return end
-	local text = self:shown(cc, true)
+	local text = self:shown(cc)
 	self:notify("temperature", self:scale() .. text, "TEMPERATURE_CHANGED", -- TS 120/_340
 		{ TEMPERATURE = text, SCALE = scale_word(self:scale()) })
 end
@@ -332,8 +335,10 @@ function P:make_ui()
 		me.held.state = tonumber(s) or s
 		me:send_state()
 	end)
+	-- Always sent: the core calls fan again after a refused change so Navigator snaps back (app_start set_fan).
 	ui.fan = method(function(f)
 		me.held.fan = tonumber(f)
+		me.sent.fan = nil
 		me:send_fan()
 	end)
 	ui.humidity = method(function(h)
@@ -372,29 +377,26 @@ function P:make_ui()
 	-- Not in the brief's interface (local/proxy-interface-needs.md): the averaging switch shown as the proxy's
 	-- remote sensor in use (K34; TS 120/_265-REMOTE_SENSOR_CHANGED.md).
 	ui.averaging = method(function(on)
-		me:notify("remote_sensor", on and true or false, "REMOTE_SENSOR_CHANGED", { IN_USE = tostring(on and true) })
+		me:notify("remote_sensor", on and true or false, "REMOTE_SENSOR_CHANGED", { IN_USE = tostring(on and true or false) })
 	end)
 	return ui
 end
 
 -- In: the proxy's commands --------------------------------------------------------------------------------------
 
--- A setpoint command's value in cC, read in the proxy's scale first (design 6.2 "Scales"; TS 130/_200 and _190:
--- FAHRENHEIT and CELSIUS are always sent as decimal strings, SETPOINT in the current scale, KELVIN in tenths).
+-- A setpoint command's value in cC (design 6.2 "Scales"; TS 130/_200 and _190: FAHRENHEIT and CELSIUS are always
+-- sent as decimal strings, SETPOINT in the current scale, KELVIN in tenths). Read in the proxy's scale first, and
+-- put on that scale's grid: the nearest whole °F through c(F) (D30), or the nearest 0.5 °C.
 function P:value_cc(params)
 	local f, c = tonumber(params.FAHRENHEIT), tonumber(params.CELSIUS)
-	if self:scale() == "F" and f then return proxy.c_of_f(f) end
-	if self:scale() == "C" and c then return proxy.cc_of_c(c) end
-	if f then return proxy.c_of_f(f) end
-	if c then return proxy.cc_of_c(c) end
-	local s = tonumber(params.SETPOINT)
-	if s then
-		if self:scale() == "F" then return proxy.c_of_f(s) end
-		return proxy.cc_of_c(s)
+	local s, k = tonumber(params.SETPOINT), tonumber(params.KELVIN)
+	local kc = k and k / 10 - 273.15
+	if self:scale() == "F" then
+		f = f or s or (c and c * 9 / 5 + 32) or (kc and kc * 9 / 5 + 32)
+		return f and proxy.c_of_f(f)
 	end
-	local k = tonumber(params.KELVIN)
-	if k then return proxy.cc_of_c(k / 10 - 273.15) end
-	return nil
+	c = c or s or (f and (f - 32) * 5 / 9) or kc
+	return c and proxy.snap_c(proxy.cc_of_c(c))
 end
 
 function P:call(name, ...)
@@ -411,7 +413,9 @@ end
 function P:stepped(cc, dir)
 	if cc == nil then return nil end
 	if self:scale() == "F" then return proxy.c_of_f(proxy.f_of_c(cc) + dir) end
-	return cc + dir * STEP_C
+	-- The next 0.5 °C grid point in the step's direction, from on or off the grid.
+	if dir > 0 then return (floor(cc / STEP_C) + 1) * STEP_C end
+	return (math.ceil(cc / STEP_C) - 1) * STEP_C
 end
 
 -- The setpoint a single-setpoint command means in the current mode (TS 130/_210): heat in heat and emergency heat,
@@ -520,7 +524,13 @@ proxy.HANDLED = HANDLERS
 function P:received(command, params)
 	local fn = HANDLERS[command]
 	if not fn then
-		self:say("debug", "proxy command %s not handled", tostring(command))
+		-- One info line the first time each name is seen (the capabilities switch these off; programming may send
+		-- one), none after: no flood.
+		local name = tostring(command)
+		if not self.unknown[name] then
+			self.unknown[name] = true
+			self:say("info", "proxy command %s is not handled; ignored", name)
+		end
 		return false
 	end
 	local ok, err = pcall(fn, self, type(params) == "table" and params or {})

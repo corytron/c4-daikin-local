@@ -41,8 +41,16 @@ describe("conversions (design 4.1)", function()
 		assert.equal(67, proxy.f_of_c(1970))
 	end)
 
-	it("takes a °F that is not whole to the nearest cC", function()
-		assert.equal(2250, proxy.c_of_f(72.5))
+	it("takes a °F that is not whole to the nearest whole °F first, half up, then c(F) (D30)", function()
+		assert.equal(proxy.c_of_f(73), proxy.c_of_f(72.5))
+		assert.equal(proxy.c_of_f(72), proxy.c_of_f(72.49))
+	end)
+
+	it("puts a cC on the 0.5 °C grid, half up", function()
+		assert.equal(2200, proxy.snap_c(2224))
+		assert.equal(2250, proxy.snap_c(2225))
+		assert.equal(-50, proxy.snap_c(-26))
+		assert.equal(0, proxy.snap_c(-25))
 	end)
 
 	it("rounds Celsius to cC half up", function()
@@ -90,7 +98,69 @@ describe("commands from Navigator and programming", function()
 		h.p:received("SET_SETPOINT_HEAT", { SETPOINT = "70" })
 		h.p:received("SET_SETPOINT_COOL", { KELVIN = "2981" })
 		assert.same({ "user_target", 2110, nil }, h.calls[1])
-		assert.same({ "user_target", nil, 2495 }, h.calls[2])
+		assert.same({ "user_target", nil, proxy.c_of_f(77) }, h.calls[2]) -- 298.1 K is 76.91 °F
+	end)
+
+	-- Finding 2 (review of 0e9d755): the proxy derives FAHRENHEIT and CELSIUS from tenths of a kelvin (TS 130/_200).
+	it("puts every °F setpoint, any decimal string, on c(F) of the nearest whole °F (D30)", function()
+		local h = harness()
+		h.p.ui.units(0)
+		local cases = { { "71.99", 72 }, { "72.04", 72 }, { "70.5", 71 } }
+		for f = 60, 90 do
+			local k10 = math.floor(((f - 32) * 5 / 9 + 273.15) * 10 + 0.5) -- the proxy's own unit
+			local from_k = (k10 / 10 - 273.15) * 9 / 5 + 32
+			cases[#cases + 1] = { string.format("%.6f", from_k), f }
+			cases[#cases + 1] = { string.format("%.2f", f + 0.09), f }
+			cases[#cases + 1] = { string.format("%.2f", f - 0.09), f }
+		end
+		for _, c in ipairs(cases) do
+			h.clear()
+			h.p:received("SET_SETPOINT_HEAT", { FAHRENHEIT = c[1], CELSIUS = "0", SETPOINT = c[1] })
+			h.p:received("SET_SETPOINT_COOL", { SETPOINT = c[1] })
+			assert.same({ { "user_target", proxy.c_of_f(c[2]), nil }, { "user_target", nil, proxy.c_of_f(c[2]) } },
+				h.calls, c[1])
+		end
+		h.clear()
+		h.p:received("SET_SETPOINT_HEAT", { CELSIUS = "21.94" }) -- only the other scale's key: 71.49 °F
+		assert.same({ { "user_target", proxy.c_of_f(71), nil } }, h.calls)
+	end)
+
+	it("puts every °C setpoint on the 0.5 °C grid", function()
+		local h = harness()
+		h.p.ui.units(1)
+		local cases = { { "21.49", 2150 }, { "21.26", 2150 }, { "21.24", 2100 }, { "21.75", 2200 } }
+		for _, c in ipairs(cases) do
+			h.clear()
+			h.p:received("SET_SETPOINT_HEAT", { FAHRENHEIT = "0", CELSIUS = c[1] })
+			assert.same({ { "user_target", c[2], nil } }, h.calls, c[1])
+		end
+		h.clear()
+		h.p:received("SET_SETPOINT_COOL", { KELVIN = "2948" }) -- 21.65 °C
+		assert.same({ { "user_target", nil, 2150 } }, h.calls)
+	end)
+
+	it("keeps INC and DEC on the 0.5 °C grid from a target off it (finding 9)", function()
+		local h = harness()
+		h.p.ui.units(1)
+		h.p.ui.setpoints(2205, 2255)
+		h.p:received("INC_SETPOINT_HEAT")
+		h.p:received("DEC_SETPOINT_HEAT")
+		h.p:received("INC_SETPOINT_COOL")
+		h.p:received("DEC_SETPOINT_COOL")
+		assert.same({ { "user_target", 2250, nil }, { "user_target", 2200, nil }, { "user_target", nil, 2300 },
+			{ "user_target", nil, 2250 } }, h.calls)
+	end)
+
+	it("logs a proxy command it does not handle once per name, at info (finding 3)", function()
+		local h = harness()
+		assert.is_false(h.p:received("SET_CALIBRATION", {}))
+		h.p:received("SET_CALIBRATION", {})
+		h.p:received("SET_BUTTONS_LOCK", {})
+		local infos = {}
+		for _, l in ipairs(h.logs) do if l[1] == "info" then infos[#infos + 1] = l[2] end end
+		assert.equal(2, #infos)
+		assert.truthy(infos[1]:find("SET_CALIBRATION", 1, true))
+		assert.truthy(infos[2]:find("SET_BUTTONS_LOCK", 1, true))
 	end)
 
 	it("ignores a setpoint command without a value", function()
@@ -121,11 +191,11 @@ describe("commands from Navigator and programming", function()
 		h.p:received("DEC_SETPOINT_HEAT")
 		h.p:received("INC_SETPOINT_COOL")
 		assert.same({ { "user_target", 2060, nil }, { "user_target", nil, 2500 }, { "user_target", 1950, nil },
-			{ "user_target", nil, 2610 } }, h.calls)
+			{ "user_target", nil, 2600 } }, h.calls)
 		h.clear()
 		h.p.ui.mode(2)
 		h.p:received("INC_SETPOINT_SINGLE")
-		assert.same({ { "user_target", nil, 2610 } }, h.calls)
+		assert.same({ { "user_target", nil, 2600 } }, h.calls)
 	end)
 
 	it("passes modes the thermostat lists, by the proxy's names and the legacy command", function()
@@ -234,7 +304,24 @@ describe("notifications from the core's ui", function()
 			h.named("COOL_SETPOINT_CHANGED"))
 		h.p.ui.units(1)
 		assert.same({ SETPOINT = "20", SCALE = "CELSIUS" }, h.named("HEAT_SETPOINT_CHANGED")[2])
-		assert.same({ SETPOINT = "26.1", SCALE = "CELSIUS" }, h.named("COOL_SETPOINT_CHANGED")[3])
+		-- Finding 9: shown on the 0.5 °C grid, the setpoint resolution (2610 cC is 26.1 °C).
+		assert.same({ SETPOINT = "26", SCALE = "CELSIUS" }, h.named("COOL_SETPOINT_CHANGED")[3])
+		h.p.ui.setpoints(2226, 2610)
+		assert.same({ SETPOINT = "22.5", SCALE = "CELSIUS" }, h.named("HEAT_SETPOINT_CHANGED")[3])
+	end)
+
+	it("sends the fan mode again when the core repeats it after a refused change (app_start set_fan)", function()
+		local h = harness()
+		h.p.ui.fan(0)
+		h.p.ui.fan(0)
+		assert.same({ { MODE = "Auto" }, { MODE = "Auto" } }, h.named("FAN_MODE_CHANGED"))
+	end)
+
+	it("sends REMOTE_SENSOR_CHANGED IN_USE true or false, never nil (finding 4)", function()
+		local h = harness()
+		h.p.ui.averaging(true)
+		h.p.ui.averaging(nil)
+		assert.same({ { IN_USE = "true" }, { IN_USE = "false" } }, h.named("REMOTE_SENSOR_CHANGED"))
 	end)
 
 	it("sends the mode, the allowed modes with CAN_HEAT, CAN_COOL and CAN_AUTO, and the fan", function()

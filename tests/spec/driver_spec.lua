@@ -39,7 +39,9 @@ describe("driver", function()
 		package.preload["common.build_kind"] = kind and function() return kind end or nil
 		package.preload["common.devloop"] = function() return { start = function() end, stop = function() end } end
 		core = fake_core()
-		package.preload["dk.app"] = not opts.no_core and function() return core.module end or nil
+		-- no_core: the module is absent (a require that raises), whatever src/ holds.
+		package.preload["dk.app"] = opts.no_core and function() error("module 'dk.app' not found") end
+			or function() return core.module end
 		local env, c4 = fake.load_driver(DRIVER, opts.properties)
 		c4.GetDriverConfigInfo = function() return "12" end
 		return env, c4
@@ -50,6 +52,16 @@ describe("driver", function()
 		fake.as(env, env.OnDriverInit, "DIT_ADDING")
 		fake.as(env, env.OnDriverLateInit, "DIT_ADDING")
 		return env, c4
+	end
+
+	-- Captures what the driver prints (its log lines) while fn runs.
+	local function printed(fn)
+		local lines = {}
+		_G.print = function(...) lines[#lines + 1] = table.concat({ ... }, " ") end
+		local ok, err = pcall(fn)
+		_G.print = function() end
+		assert(ok, err)
+		return lines
 	end
 
 	before_each(function()
@@ -87,6 +99,66 @@ describe("driver", function()
 				assert.equal(v.type, c4.variables[v.name].type)
 			end
 			assert.equal(#surface.VARIABLES, #c4.calls_to("AddVariable"))
+		end)
+
+		it("starts again after an update or a restart, when every variable exists already", function()
+			for _, dit in ipairs({ "DIT_UPDATING", "DIT_STARTUP" }) do
+				local env, c4 = load("release")
+				local id = 1001
+				for _, v in ipairs(surface.VARIABLES) do -- what Director kept: AddVariable answers false for each
+					c4.variables[v.name] = { id = id, value = v.value, type = v.type }
+					id = id + 1
+				end
+				fake.as(env, env.OnDriverInit, dit)
+				fake.as(env, env.OnDriverLateInit, dit)
+				assert.equal("running", env.Properties[surface.DRIVER_STATUS], dit)
+				assert.equal(1, #core.named("start"), dit)
+				assert.equal(#surface.VARIABLES, #c4.calls_to("AddVariable"), dit)
+				fake.as(env, env.OnDriverDestroyed, "DIT_UPDATING")
+			end
+		end)
+
+		it("logs a raise in late init and shows it in Driver Status (finding 7)", function()
+			local env, c4 = load("dev")
+			c4.GetDriverConfigInfo = function() return nil end
+			fake.as(env, env.OnDriverInit, "DIT_ADDING")
+			fake.as(env, env.OnDriverLateInit, "DIT_ADDING")
+			assert.equal(1, #core.named("start"))
+			assert.equal("running", env.Properties[surface.DRIVER_STATUS]) -- a nil version no longer raises
+			local real = c4.UpdateProperty
+			local status = {}
+			c4.UpdateProperty = function(self, name, value)
+				if name == "Driver Version" then error("Driver Version refused") end
+				status[name] = value
+			end
+			local lines = printed(function() fake.as(env, env.OnDriverLateInit, "DIT_ADDING") end)
+			assert.truthy(table.concat(lines, "\n"):find("late init failed", 1, true))
+			assert.truthy((status[surface.DRIVER_STATUS] or ""):find("late init failed", 1, true))
+			c4.UpdateProperty = real
+		end)
+
+		it("switches common.log's debug level with Debug Mode (finding 3)", function()
+			local common_log = require("common.log")
+			local env = start("release")
+			assert.is_false(common_log.enabled("debug"))
+			env.Properties["Debug Mode"] = "On"
+			fake.as(env, env.OnPropertyChanged, "Debug Mode")
+			assert.is_true(common_log.enabled("debug"))
+			env.Properties["Debug Mode"] = "Off"
+			fake.as(env, env.OnPropertyChanged, "Debug Mode")
+			assert.is_false(common_log.enabled("debug"))
+		end)
+
+		it("logs a proxy command it does not handle once per name, at info, with Debug Mode off", function()
+			local env = start("release")
+			local lines = printed(function()
+				for _ = 1, 3 do fake.as(env, env.ReceivedFromProxy, 5001, "SET_BUTTONS_LOCK", { LOCK = "True" }) end
+			end)
+			local hits = 0
+			for _, l in ipairs(lines) do
+				if l:find("SET_BUTTONS_LOCK", 1, true) and l:find("info", 1, true) then hits = hits + 1 end
+			end
+			assert.equal(1, hits)
 		end)
 
 		it("loads without its core, says so in Driver Status and still answers the proxy", function()
@@ -206,7 +278,8 @@ describe("driver", function()
 			local env = start("release")
 			fake.as(env, env.OnDriverRemovedFromProject)
 			fake.as(env, env.OnDriverDestroyed, "DIT_LOADED")
-			assert.same({ { "Return To My Targets", {} } }, core.named("command"))
+			assert.same({}, core.named("command"))
+			assert.equal(1, #core.named("remove"))
 			assert.equal(1, #core.named("stop"))
 		end)
 
@@ -234,7 +307,7 @@ describe("driver", function()
 			fake.as(env, env.ReceivedFromProxy, 104, "VALUE_INITIALIZE", { STATUS = "active", FAHRENHEIT = "68" })
 			fake.as(env, env.ReceivedFromProxy, 103, "VALUE_UNAVAILABLE", { STATUS = "offline" })
 			assert.same({ { 3, 21.5, "C" }, { 4, 68, "F" } }, core.named("sensor_report"))
-			assert.same({ { 3 } }, core.named("sensor_unavailable"))
+			assert.same({ { 3, "unavailable" } }, core.named("sensor_unavailable"))
 		end)
 
 		it("asks once for the value when a binding is made and empties the slot when it is broken", function()
@@ -244,7 +317,7 @@ describe("driver", function()
 			fake.as(env, core.env.ask_sensor, 5)
 			assert.equal(2, #c4.proxy_messages(105))
 			fake.as(env, env.OnBindingChanged, 105, "TEMPERATURE_VALUE", false, 9060, 1)
-			assert.same({ { 5 } }, core.named("sensor_unavailable"))
+			assert.same({ { 5, "unbound" } }, core.named("sensor_unavailable"))
 		end)
 
 		it("refuses its own proxy as a source (K31, SG12)", function()
@@ -252,7 +325,7 @@ describe("driver", function()
 			local proxy_id = next(c4:GetBoundConsumerDevices(c4.device_id, 5001))
 			fake.as(env, env.OnBindingChanged, 101, "TEMPERATURE_VALUE", true, proxy_id, 1)
 			assert.same({}, c4.proxy_messages(101))
-			assert.same({ { 1 } }, core.named("sensor_unavailable"))
+			assert.same({ { 1, "own device" } }, core.named("sensor_unavailable"))
 		end)
 
 		it("watches a slot's variable by its properties, in the stated scale, with occupancy", function()
@@ -273,7 +346,50 @@ describe("driver", function()
 			fake.as(env, core.env.ask_sensor, 2)
 			assert.equal(2, #core.named("sensor_report"))
 			fake.as(env, c4.advance, 20)
-			assert.same({ 2, 715, "F10" }, core.named("sensor_report")[3])
+			-- A re-read reaches the core marked as one (the reserved fourth argument), and only when the value moved.
+			assert.same({ 2, 715, "F10", { last_known = true } }, core.named("sensor_report")[3])
+			fake.as(env, core.env.ask_sensor, 2)
+			fake.as(env, c4.advance, 20)
+			assert.equal(3, #core.named("sensor_report"))
+		end)
+
+		it("does not count a repeat from the hourly re-check or an ask as a fresh report (finding 6, SG14)", function()
+			local env, c4 = start("release")
+			fake.project.devices[9062] = { name = "Sensor C", room_id = 7, c4i = "sensor.c4i",
+				variables = { [1001] = "21.5" } }
+			for _, kv in ipairs({ { "Variable", "1001" }, { "Device", "9062" } }) do
+				env.Properties["Slot 3 " .. kv[1]] = kv[2]
+				fake.as(env, env.OnPropertyChanged, "Slot 3 " .. kv[1])
+			end
+			assert.same({ { 3, 21.5, "C" } }, core.named("sensor_report"))
+			-- Frozen source: the hourly re-register answers at once with the same value; nothing reaches the core.
+			fake.as(env, c4.advance, 3600000)
+			fake.as(env, core.env.ask_sensor, 3)
+			fake.as(env, c4.advance, 20)
+			assert.equal(1, #core.named("sensor_report"))
+			-- A real change is a fresh report, without the info argument.
+			fake.as(env, fake.set_variable, 9062, 1001, "21.7")
+			assert.same({ 3, 21.7, "C" }, core.named("sensor_report")[2])
+			-- A moved value found by the hourly re-check goes on, marked last_known.
+			fake.project.devices[9062].variables[1001] = "21.9"
+			fake.as(env, c4.advance, 3600000)
+			assert.same({ 3, 21.9, "C", { last_known = true } }, core.named("sensor_report")[3])
+		end)
+
+		it("reads VALUE with SCALE from a provider, and logs a value message with no known key once (finding 5)", function()
+			local env = start("release")
+			local lines = printed(function()
+				fake.as(env, env.ReceivedFromProxy, 106, "VALUE_CHANGED", { VALUE = "21.5", SCALE = "C" })
+				fake.as(env, env.ReceivedFromProxy, 106, "VALUE_CHANGED", { VALUE = "71", SCALE = "FAHRENHEIT" })
+				fake.as(env, env.ReceivedFromProxy, 107, "VALUE_CHANGED", { VALUE = "70", SCALE = "f" })
+				fake.as(env, env.ReceivedFromProxy, 107, "VALUE_CHANGED", { VALUE = "21", SCALE = "Celsius" })
+				fake.as(env, env.ReceivedFromProxy, 108, "VALUE_CHANGED", { VALUE = "21" })
+				fake.as(env, env.ReceivedFromProxy, 108, "VALUE_CHANGED", { TEMP = "21" })
+			end)
+			assert.same({ { 6, 21.5, "C" }, { 6, 71, "F" }, { 7, 70, "F" }, { 7, 21, "C" } }, core.named("sensor_report"))
+			local hits = 0
+			for _, l in ipairs(lines) do if l:find("slot 8", 1, true) then hits = hits + 1 end end
+			assert.equal(1, hits)
 		end)
 
 		it("calls a missing watched source unavailable (SG15) and refuses its own device", function()
@@ -285,7 +401,26 @@ describe("driver", function()
 			env.Properties["Slot 7 Variable"] = "1001"
 			env.Properties["Slot 7 Device"] = tostring(c4.device_id)
 			fake.as(env, env.OnPropertyChanged, "Slot 7 Device")
-			assert.same({ { 6 }, { 7 } }, core.named("sensor_unavailable"))
+			assert.same({ { 6, "source missing" }, { 7, "own device" } }, core.named("sensor_unavailable"))
+		end)
+
+		it("calls a variable the device lacks a missing source, before and at each re-check (SG15, finding 1)", function()
+			local env, c4 = start("release")
+			fake.project.devices[9064] = { name = "Sensor E", room_id = 7, c4i = "sensor.c4i",
+				variables = { [1002] = "1" } }
+			for _, kv in ipairs({ { "Variable", "1001" }, { "Device", "9064" } }) do
+				env.Properties["Slot 4 " .. kv[1]] = kv[2]
+				fake.as(env, env.OnPropertyChanged, "Slot 4 " .. kv[1])
+			end
+			assert.same({ { 4, "source missing" } }, core.named("sensor_unavailable"))
+			assert.same({}, core.named("sensor_report"))
+			fake.as(env, c4.advance, 3600000)
+			assert.same({ { 4, "source missing" }, { 4, "source missing" } }, core.named("sensor_unavailable"))
+			-- The variable appears: the next re-check watches it.
+			fake.project.devices[9064].variables[1001] = "22"
+			fake.as(env, c4.advance, 3600000)
+			assert.equal(2, #core.named("sensor_unavailable"))
+			assert.same({ { 4, 22, "C" } }, core.named("sensor_report"))
 		end)
 	end)
 end)

@@ -69,9 +69,8 @@ surface.COMMANDS = {
 	"Accept API Version",               -- DF11
 }
 surface.SLOT_COMMANDS = { ["Include Sensor"] = true, ["Exclude Sensor"] = true, ["Clear Slot"] = true }
--- Sent by the driver itself when Composer deletes the device (OnDriverRemovedFromProject; E12, K12), before the
--- stop: one best-effort write of the targets.
-surface.REMOVED_COMMAND = "Return To My Targets"
+-- Composer deleting the device (OnDriverRemovedFromProject; E12, K12) calls the core's remove(): one best-effort
+-- write of the targets, then its own stop.
 
 -- The fields of one sensor slot: "Slot N <field>" (K47). Device, Variable, Scale and Occupancy Variable are this
 -- side's (the source); Weight ("Not Used" or 0 to 10) and Status are the core's.

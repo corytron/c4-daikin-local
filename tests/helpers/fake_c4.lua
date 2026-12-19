@@ -993,8 +993,12 @@ local function new_c4(env)
 	-- driver's OnWatchedVariableChanged(id, var, value) at once ("called
 	-- immediately after the listener is successfully set"; synchronously here,
 	-- inside the register call, the harder case [assumed]), then at every
-	-- fake.set_variable. A device not in the project raises (the API "will fail
-	-- if the variable does not exist"; how it fails is [assumed]).
+	-- fake.set_variable. The API returns None and "will fail if the variable
+	-- does not exist"; nothing says it raises, so here a device not in the
+	-- project, or a device variable it does not have (nothing in
+	-- rec.variables), sets no listener, makes no call and returns nil
+	-- [assumed: that a failure is silent; a driver checks with
+	-- GetDeviceVariable first].
 	-- A room of the project is watched the same way [SDK
 	-- 36_variable/_12-ListofRoomVariables.md, its example watches 1000 and
 	-- 1019 of C4:RoomGetId(); verified: hardware, OS 3.4.3,
@@ -1011,7 +1015,12 @@ local function new_c4(env)
 			assert(is_room_variable(var), "C4:RegisterVariableListener: room " .. tostring(id)
 				.. " has no variable " .. tostring(var))
 		else
-			assert(fake.project.devices[id], "C4:RegisterVariableListener: no device " .. tostring(id))
+			local rec = fake.project.devices[id]
+			local vars = rec and rec.variables
+			if not rec or (vars and vars[tonumber(var) or var] == nil
+				and not (rec.c4i == "light_v2.c4i" and var == 1000)) then
+				return nil
+			end
 		end
 		c4.listeners[tostring(id) .. ":" .. tostring(var)] = true
 		if type(env.OnWatchedVariableChanged) == "function" then

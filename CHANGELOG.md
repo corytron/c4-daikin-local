@@ -18,10 +18,11 @@ is no release yet.
 ### Added
 
 - A driver skeleton, **Smarter Daikin One Thermostat**: it loads in Composer and shows its version and its Documentation tab, and does nothing else yet. The repository is run as the author's other Control4 drivers are: CI, the Release workflow, signed packages and issue forms (#10).
+- A first working build, not yet run on a controller: the driver finds Daikin One Touch thermostats on the network or takes a typed address, shows the temperature, mode, state, humidity and your heat and cool targets in Navigator, sends a target changed in Control4 to the thermostat, follows a change made at the wall, and with room sensors bound shifts the thermostat's setpoints so the average of the rooms reaches your target. Presets, the schedule and hold come next (#40, #57, #58).
 
 ### Known limits
 
-- Nothing a controller can run yet: the repository holds the design contract and the simulation contract (#1).
+- Not installed anywhere yet: the first build has only run against a simulated thermostat and a simulated controller (#40).
 - Design: 127 edge cases over the life of the thermostat, the Control4 project and the sensors are researched, and a decision is proposed for each: what the driver does by itself, what it offers, and what it never does without a click (#11).
 - Design: the thermostat's own schedule switched off is a requirement of the driver; Control4 runs the periods (#2).
 - Design: first write tests on a real One Touch (firmware 4.1.6): how it accepts and refuses writes, its setpoint steps and its minimum heat/cool gap are measured and in the contract (#2).
