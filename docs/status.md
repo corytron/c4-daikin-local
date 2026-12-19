@@ -18,7 +18,7 @@ The stock cloud driver controls the thermostat, as before. It stays until cut-ov
 | Gate | State |
 |---|---|
 | G0 Probe | **reads done** (#2): the thermostat was found by mDNS with its Local API already on, port 80, firmware 4.1.6. **Waiting for the owner** for the write tests at the thermostat |
-| G1 Design review | after G0. Edge-case decisions are proposed (design §11). Still to come: the controller checks (#16), the engine's revision 2 in the simulation (#15), the study (#3) |
+| G1 Design review | after G0. Edge-case decisions are proposed (design §11). Still to come: the controller checks (#16), the engine's revision 2, now exact text in design §4, built into the simulation (#15), the study (#3) |
 | G2 to G5 | not started |
 
 ## Open
@@ -28,6 +28,6 @@ The stock cloud driver controls the thermostat, as before. It stays until cut-ov
 - #4 What the ecobee Remote Sensor driver exposes in Composer (K5, Q3).
 - #5 Questions for the owner (Q8 to Q10).
 - #5 also: Q11 (default hold) and Q12 (the proposed edge-case decisions).
-- #15 Engine revision 2: the edge-case rules in design §4 and comfortsim.
+- #15 Engine revision 2: written into design §4 (2026-12-18); the simulation is being rebuilt on it, the engine first, then the sensors.
 - #16 Controller checks C1 to C13 before the driver XML.
 - #8 Find the thermostat by mDNS, select it, follow its address (design §3.1).

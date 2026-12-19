@@ -188,15 +188,22 @@ Its lifecycle cases are rows T1 to T14 of [`edge-cases-daikin.md`](edge-cases-da
 
 This section is the text the simulation's reference model, its GPU port and the Lua module are each written from. All three must agree on every trial (§8).
 
-§4.1 to §4.6 are **revision 1**, which the comfortsim core is built from (#3). §4.7 lists **revision 2**: the rules the edge-case research added. They move into §4.1 to §4.6 together with the model, the reference, the port and the fixture in one pull request (#15), before G1.
+§4.1 to §4.5 are **revision 2**: revision 1 with the rules of §4.7 written in (#15). A step that carries a rule names it in brackets. Revision 2 is proposed (D25): the owner approves it at G1, and the study of §8 may move its starting values first. Revision 1, which the first comfortsim core was built from (#3), is this section as of commit `b63a425`.
 
 ### 4.1 Numbers
 
 - Temperatures are integers in hundredths of a degree Celsius ("cC"): 21.5 °C is 2150. Offsets and gaps too. Time is integer seconds.
-- The client converts at the edge: `cC = floor(x * 100 + 0.5)` for an API float `x`. Fahrenheit exists only at the Control4 edge.
+- The client converts at the edge: `cC = floor(x * 100 + 0.5)` for an API float `x`. Fahrenheit exists only at the Control4 edge and in the grid.
 - `rmean(sum, n) = floor((2 * sum + n) / (2 * n))` (round half up, exact for negative sums with floor division).
-- `rgrid(x)` rounds `x` to the thermostat's setpoint grid (P3). For a Celsius grid of step `R`: `floor((2 * x + R) / (2 * R)) * R`. For a whole-Fahrenheit grid: `F = floor((x * 9 + 16000 + 250) / 500)` (the nearest whole °F), then back `floor(((F - 32) * 1000 + 9) / 18)`.
-- Two setpoint values are **the same** when they differ by at most `tol`.
+- **The grid** [E2, E19] follows `tempUnits` of the last poll: 0 is whole °F, 1 is Celsius with step `R` (50 until P15 measures it). A property can fix it.
+  - Whole °F: the grid points are `c(F) = floor(((F - 32) * 100 + 9) / 18) * 10`, a whole °F in the tenths of a degree C the thermostat holds (78 °F is 2560, 68 °F is 2000). Neighbours are 50 or 60 apart. `rgrid(x) = c(floor((x * 9 + 16250) / 500))`.
+  - Celsius: the grid points are the multiples of `R`. `rgrid(x) = floor((2 * x + R) / (2 * R)) * R`.
+  - `gfloor(x)` and `gceil(x)` are the nearest grid point at or below `x`, and at or above it. `gstep` is the largest distance between neighbours: 60 on whole °F, `R` on Celsius.
+  - On the wire a setpoint is its cC value divided by 100, which has one decimal on both grids: what is sent is what the thermostat will hold.
+- `fit(x, lo, hi)` [E1]: `g = rgrid(x)`; if `g > hi` then `g = gfloor(hi)`; if `g < lo` then `g = gceil(lo)`; if `g > hi` now, no grid point fits.
+- Two setpoint values are **the same** when they differ by at most `tol`. A difference of at most `tol` counts as 0.
+- **The clock** [E9]. `now` is the engine's own count of seconds: each tick adds the real time since the tick before, clamped to between 0 and three poll intervals. A real gap above three poll intervals also raises `offline`. The wall clock is used only for `saved_at` and the schedule.
+- Modes are the API's: 0 off, 1 heat, 2 cool, 3 auto, 4 emergency heat.
 
 ### 4.2 Configuration (Composer properties; starting values are proposals)
 
@@ -204,82 +211,135 @@ This section is the text the simulation's reference model, its GPU port and the 
 |---|---|---|
 | `C` | 200 | offset clamp, ± |
 | `W` | 900 s | smoothing window of the gap |
-| `B` | 30 | deadband; the effective deadband is `max(B, R)` |
+| `B` | 30 | deadband; the effective deadband is `band = max(B, gstep)` |
 | `P` | 600 s | least time between two offset-driven writes |
-| `R` | 50 (P3) | setpoint grid step |
-| `tol` | 5 (P3) | tolerance of "the same" |
+| `L` | 100 | most that one offset write moves the offset [E5] |
+| `U` | 55 | most that one offset write moves it upward in a mode that can heat (one °F) [E5] |
 | `G` | 60 s (P9) | how long after a write a poll may still show the old value |
+| `tol` | 5 | tolerance of "the same" |
+| `Fn` | 4 | manual changes in an hour above which offset writes are suspended [E8] |
 | `averaging` | on | off pins the offset target to 0 |
+| `eheat_offset` | on | off pins the offset target to 0 in emergency heat [E5] |
+| grid | follow | follow `tempUnits`, or fixed |
+
+Fixed: the retry back-off 300 s, 900 s, then 3600 s [E4]; state is old after 21600 s [E6]; a suspension ends after 21600 s without a manual change [E8]; the chain holds four entries [E14].
 
 The sensor manager owns the stale timeout `S` (1800 s) and hands the engine `tavg` or nothing.
 
 ### 4.3 State
 
-Persisted (D14): `user_heat`, `user_cool` (the person's targets), `override` (a manual change is held), `applied` (the offset now in the thermostat's setpoints), `written_heat`, `written_cool` (what the driver last sent or adopted), `pending` (the last write is not yet confirmed) with `prev_heat`, `prev_cool` (the values before it), `have_state`.
+Persisted (D14) as one table with a schema number and `saved_at`, written only when one of its fields changes [E6]:
 
-Not persisted: `synced` (false from start or reconnect until one poll is processed), `pending_until` (the end of the pending write's grace), `mode`, `limits`, `delta` (from the last poll), `gaps` (the samples inside `W`), `last_offset_write`, `dirty` (a write was lost or withheld; send again at the next poll).
+- `user_heat`, `user_cool`: the person's targets. `override`: a manual change is held. `last_moved`: which target the person set last (heat, cool or both).
+- `applied`: the offset the driver intends in the thermostat's setpoints.
+- `held_heat`, `held_cool`: what the thermostat was last seen to hold [E17]. `have_state`, `have_held`.
+- `chain` [E14]: the writes sent and not yet seen, oldest first. Each entry is `(heat, cool, mode or none, until, lost)`. **`written`** is the newest entry that is not `lost`, or `held` when there is none. **`pending`** is true while an entry is not `lost`.
+- `c4_unsynced`: Control4 set targets while the engine was not synced [E16]. `last_occurrence`: the last scheduled occurrence applied [E11]. `suspended` [E8]. The grid.
+
+Not persisted: `synced` (false from a start, an `offline` or a `bad_poll` until one poll is processed; "online" is the same flag), `fresh_start`, `mode`, `req_mode` (a mode Control4 asked for and no poll has shown), `limits`, `delta`, `gaps` (the samples inside `W`), `target`, `last_offset_write`, `dirty` (send again at the next poll), `blocked`, `fails`, `retry_at` [E4], the times of the manual changes of the last hour, `undos`, and the time of the driver's last write with the values held before it [E8].
 
 ### 4.4 Events
 
-**poll(now, mode, heat, cool, tstat, limits, delta, tavg)**: one successful `/query/info`. `tavg` is absent when no sensor is fresh.
+**The client** turns each answer of `/query/info` into `poll` or `bad_poll` [E3]. The poll is implausible, and becomes `bad_poll`, when `spaceTemp` is exactly 255, the mode is not 0 to 4, a limit is outside 0 to 5000 or the limits are out of order, or a setpoint is more than `tol` outside its own limits. A `spaceTemp` outside 0 to 5000 otherwise is handed on as absent, and Control4 keeps the last value. Each answer of `/control` becomes `write_ok` (an empty 2xx, or `error: false`), `write_refused` (`error: true`) or `write_failed` (anything else) [E4].
 
-1. *First state.* If `have_state` is false: `user_heat = heat`, `user_cool = cool`, `written_* = heat, cool`, `applied = 0`, `have_state = true`. (First install: the thermostat's setpoints are taken as the person's targets.)
-2. *Manual change*, for each of the two setpoints `dev` against its `written`:
-   - the same: confirmed; when both are confirmed, `pending = false`;
-   - else, `pending` and `dev` is the same as its `prev`: while `now < pending_until`, wait; after it the write was lost: `written = prev` for both setpoints, `pending = false`, `dirty = true`; report "write lost", never a manual change;
-   - else a person or another writer changed it: `d = dev - written`; `user += d`; `written = dev`; `override = true`; report "manual change". `applied` is unchanged, so the new target carries the current offset and nothing is written back.
-   This runs in every mode, off included, and on the first poll after a start or reconnect (against the persisted `written`). Then `synced = true`.
-3. *Gap.* Drop samples older than `now - W`. If `averaging` and `tavg` is present: add the sample `tstat - tavg`; `target = clamp(rmean(sum, n), -C, C)`. Otherwise empty the window and `target = 0` (fail-safe: the thermostat runs on its own reading). Report "offset at clamp" on the edge into the clamp and "no fresh sensors" on the edge into absence.
-4. *Offset write.* If `mode` is not off, `pending` is false, `abs(target - applied) >= max(B, R)` and `now - last_offset_write >= P`: `applied = target`, `last_offset_write = now`, **send**.
-5. Otherwise, if `dirty`, `mode` is not off and `pending` is false: **send**.
+**poll(now, mode, heat, cool, tstat, limits, delta, units, tavg)**. `tstat` and `tavg` can be absent.
 
-**user_target(now, heat, cool, clears_override)**: the person, a preset or the schedule set targets through Control4. `user_* = value`; `override = false` when a preset or the schedule did it; then **send** at once if synced, online and not off (not subject to `P`), else `dirty = true`.
+1. *Grid* [E2]. If `units` is not the engine's grid, the grid changes now and this poll is a **flip**.
+2. *First state.* If `have_state` is false: `user = heat, cool`; `held = heat, cool`; `applied = 0`; the chain is emptied; `have_state = have_held = true`; report "targets taken from the thermostat". Skip step 3. Otherwise, if `have_held` is false [E7]: `held = heat, cool`; the chain is emptied; `have_held = true`; `dirty = true`. Skip step 3.
+3. *What the thermostat holds* [E14, E17]. The candidates are `held` and every chain entry; an entry that carries a mode is a candidate only when the poll shows that mode. For each candidate `dh = heat - its heat` and `dc = cool - its cool`. The **base** is the candidate with the smallest `abs(dh) + abs(dc)`; on a tie, the newest (`held` is the oldest).
+   1. If the base is a chain entry, that write and every earlier one have landed: they leave the chain, `fails = 0`, `blocked` is cleared, and a `req_mode` the entry carried is done.
+   2. `held = heat, cool`: the polled values, not the sent ones.
+   3. If `dh` or `dc` is not 0, the first of these that applies:
+      - the poll is a flip and both are at most `gstep`: nothing more [E2];
+      - `c4_unsynced`: report "changed while offline"; `dirty = true`; the targets are not moved [E16];
+      - `fresh_start`, and for each setpoint `o = its polled value - its target`: the polled value is a grid point, `abs(o) <= C + gstep` and `abs(o - applied) <= L + gstep`: `applied = clamp(rmean(o_heat + o_cool, 2), -C, C)`; report "origin unknown"; the targets and the override are kept [E6];
+      - otherwise a person or another writer changed it: `user_heat += dh`, `user_cool += dc`, `override = true`; report "manual change" (with "for auto" when the poll shows a switch into auto that the driver did not ask for [E10]); if the chain is not empty, `dirty = true`, so a write still in flight cannot undo the change; then the bookkeeping of E8 below. `applied` is unchanged, so the new target carries the current offset.
+   4. If the base is `held`: every entry not `lost` with `now >= until` is judged lost: `lost = true`, `until = now + G`, `dirty = true`, report "write lost", and count it (below). An entry already `lost` with `now >= until` leaves the chain. A lost write is never a manual change, and one that lands late is still found in the chain.
+   5. `c4_unsynced = false`, `fresh_start = false`, `synced = true`. `mode`, `limits` and `delta` are the poll's; a change of the limits or the delta clears `blocked`.
+   This runs in every mode, off included.
+4. *Gap.* Drop samples older than `now - W` (a sample at exactly `now - W` stays). The target is **pinned** when `averaging` is off, `tavg` is absent, or the mode is emergency heat with `eheat_offset` off: the window is emptied and `target = 0` (fail-safe: the thermostat runs on its own reading). Otherwise, when `tstat` is present, add the sample `tstat - tavg`; `target = clamp(rmean(sum, n), -C, C)`, or 0 with no sample in the window. Report "offset at clamp" on the edge into the clamp and "no fresh sensors" on the edge into absence.
+5. *Offset write* [E5, E18]. If the mode is not off, `pending` is false, `suspended` is false, `now - last_offset_write >= P`, and either `abs(target - applied) >= band` or the target is pinned and `applied` is not 0: `s = clamp(target - applied, -L, L)`; in heat, emergency heat and auto, `s = min(s, U)`; `applied += s`; `last_offset_write = now`; **send**.
+6. *Send again.* Otherwise, if `dirty`, `pending` is false, and the mode is not off or `req_mode` is set: **send**.
 
-**mode_changed(now, mode)**: the proxy glue writes `mode` to `/control`; the engine takes the new mode and, when it is not off and the engine is synced, **sends** with it, so the thermostat never runs a stale shifted setpoint.
+*Counting a lost write* [E4]: with `v` the entry's values and mode, if `blocked` is `v` then `fails += 1`, else `blocked = v` and `fails = 1`. Below 3, `retry_at = now`. From 3 on, `retry_at = now + 300`, then 900, then 3600 for every later one; the status reads "the thermostat is not accepting writes"; a `req_mode` the entry carried is dropped with the report "mode change failed".
 
-**send**: for heat and cool, `want = rgrid(clamp(user + applied, min, max))` with that setpoint's limits. In auto, if `want_cool - want_heat < delta`: raise `want_cool` to the grid point at or above `want_heat + delta` when it fits under the maximum, else lower `want_heat` likewise. If both wants are the same as `written`: nothing is sent and `dirty = false`. Otherwise one `/control` write carries the changed setpoints; `prev = written`; `written = want`; `pending = true`; `pending_until = now + G`; `dirty = false`; the client polls again 3 s later.
+*The bookkeeping of a manual change* [E8]: its time joins the list of the last 3600 s; more than `Fn` in the list sets `suspended`. If the chain is empty, `now` is within `P` of the driver's last write and the poll shows the values the thermostat held before that write, `undos += 1`; two in a row set `suspended`. An offset write that was not undone sets `undos = 0`. While suspended the offset is held, not withdrawn; targets are still sent; the status reads "another writer is changing the setpoints". `resume`, or 21600 s without a manual change, ends it: `suspended = false`, the list and `undos` are cleared, `last_offset_write = now`.
 
-**write_failed(now)**: the request failed or timed out, and the thermostat may or may not have taken it. `pending_until = now`: the next poll decides (the new values confirm it, the old ones mean it was lost and it is sent again). Nothing is assumed.
+**send(now)**. `m` is `req_mode` when set, else `mode`.
 
-**offline(now)**: `synced = false`; nothing is sent until a poll has been processed (read first, then resume).
+1. If `m` is off and `req_mode` is not set: nothing is sent and `dirty` stays. Done.
+2. *The targets keep the gap* [E10]. If `m` is auto and `user_cool - user_heat < delta`: when `last_moved` is cool, `user_heat = gfloor(user_cool - delta)`; otherwise `user_cool = gceil(user_heat + delta)`, and if that is above the cool maximum, `user_heat = gfloor(user_cool - delta)` with the cool target left alone. Control4 is told both.
+3. `want = fit(user + applied, min, max)` for heat and for cool with its own limits [E1]; when `m` is off the wants are `held`. In auto, if `want_cool - want_heat < delta`: `want_cool = gceil(want_heat + delta)` when that is at or under the cool maximum, else `want_heat = gfloor(want_cool - delta)` when that is at or above the heat minimum. If no grid point fits a limit, or neither adjustment fits: nothing is sent, `dirty = false`, report "targets do not fit the limits". The targets are never cut.
+4. If both wants are the same as `written` and `req_mode` is not set: nothing is sent, `dirty = false`.
+5. If `(want_heat, want_cool, m)` is `blocked` and `now < retry_at`: nothing is sent and `dirty` stays [E4]. If it is not `blocked`: `fails = 0` and `blocked` is cleared.
+6. One `/control` write carries both setpoints, and `mode` when `req_mode` is set [E13]; a switch to off carries the mode alone. The entry `(want_heat, want_cool, req_mode or none, now + G, not lost)` joins the chain; a fifth entry pushes the oldest out. `dirty = false`. The client polls again 3 s later.
 
-**start(now, persisted)**: restores the persisted state as it is; a restored pending write gets `pending_until = now + G`. The targets and the override flag are never inferred from the thermostat's setpoints (step 1 runs only when nothing was ever persisted).
+**write_ok(now)**: nothing; the poll confirms.
+
+**write_failed(now)**: the request failed or timed out, and the thermostat may or may not have taken it. The newest entry's `until = now`: the next poll decides. Nothing is assumed.
+
+**write_refused(now, reason)** [E4]: the thermostat applied nothing (measured, §2.1). The newest entry leaves the chain. `blocked` is its values and mode; `fails = max(fails + 1, 3)`; `retry_at` follows the back-off; `dirty = true`; the status reads "the thermostat refused a write" with the reason; a `req_mode` the entry carried is dropped with "mode change failed".
+
+**user_target(now, heat, cool, moved, clears_override, occurrence)**: the person, a preset or the schedule set targets through Control4. A scheduled occurrence equal to `last_occurrence` is a replay and is ignored [E11]; otherwise it becomes `last_occurrence`. `user = heat, cool`; `last_moved = moved`; `override = false` when a preset or the schedule did it; `blocked` is cleared and `fails = 0`. If synced and the mode is not off, **send** at once (not subject to `P`). Otherwise `dirty = true`, and `c4_unsynced = true` when not synced.
+
+**mode_changed(now, mode)**: Control4 asked for a mode. `req_mode = mode`; the engine's `mode` is the new one; `blocked` is cleared and `fails = 0`. If synced, **send**: one write carries the mode and both setpoints, with the gap kept when the mode is auto, so the thermostat never refuses the switch and never runs a stale shifted setpoint [E13]. Else `dirty = true`.
+
+**offline(now)** and **bad_poll(now)**: `synced = false`; nothing is sent until a poll has been processed (read first, then resume) [E3].
+
+**start(now, persisted, age, mirror)** [E6, E15]. `age` is the wall clock's time since `saved_at`, or unknown.
+
+- With persisted state: it is restored as it is; every chain entry gets `until = now + G`; `last_offset_write = now`; `fresh_start = true`. If `age` is above 21600 or unknown: the chain is emptied, `fresh_start = false`, and the report is "started from old state" with the age and the offer "Take targets from the thermostat".
+- With none, and mirrored targets (read-only properties saved with the project) younger than 21600 s: `user` is the mirror, `applied = 0`, `override = false`, `have_state = true`, `have_held = false`.
+- With neither: `have_state = false`, and the first poll takes the thermostat's setpoints as the targets.
+- The targets and the override are never inferred from the thermostat's setpoints in any other case.
+
+**repinned(now)** [E7]: a different thermostat was picked. The chain is emptied; `have_held = false`; `applied = 0`; `blocked` is cleared; `synced = false`. The targets and the override are kept; the first poll's setpoints become `held` without a manual change, then the targets are sent.
+
+**return_to_targets(now)** [E12]: the action "Return the thermostat to my targets", and the driver's removal from the project. If synced and not off: `applied = 0`, `last_offset_write = now`, **send**.
+
+**take_targets(now)**: the offer of E6. `have_state = false`: the next poll runs step 2.
+
+**resume(now)**: ends a suspension (above).
 
 ### 4.5 Invariants the simulation judges
 
 | # | Invariant |
 |---|---|
 | I1 | Every setpoint sent is inside the limits reported by the last poll and on the grid; in auto, cool minus heat is at least `delta`. |
-| I2 | Every setpoint sent is within `C + R` of the person's target for it (limits aside). |
-| I3 | Offset-driven writes are at least `P` apart. |
-| I4 | Nothing is sent in off, while offline, or between a start or reconnect and the first processed poll. |
-| I5 | After `W + P` seconds with no fresh sensor (thermostat reachable, not off, no person's change), the thermostat's setpoints are the grid points of the person's targets, or within `max(B, R)` of them. |
-| I6 | A person's change at the wall of `d` moves the person's target by `d` (within `tol`) and is never undone by a later write: after it, the next sent value is within `C + R` of the new target, not the old one. |
-| I7 | The driver never reports a manual change that no person or other writer made: not from its own write, its rounding, a slow write, a failed write, a restart or a reconnect. |
-| I8 | No write carries values that are the same as the last confirmed ones. |
+| I2 | Every setpoint sent is within `C + gstep` of the person's target for it (the limits and the auto gap aside). |
+| I3 | Offset-driven writes are at least `P` apart, across a restart too. |
+| I4 | No setpoint is sent in off, while offline, or between a start, a reconnect or an implausible poll and the next processed poll. |
+| I5 | With no fresh sensor (thermostat reachable, not off, no person's change), the thermostat's setpoints are the grid points of the person's targets after `W + n * P` seconds, where `n` is `ceil(C / L)`, or `ceil(C / U)` when the way back is upward in a mode that can heat. |
+| I6 | A person's change at the wall of `d` moves the person's target by `d` (within `tol`) and is never undone by a later write: after it, the next sent value is within `C + gstep` of the new target, not the old one. Excepted: a wall change made while the driver was offline and Control4 set targets too (E16), and a change of at most `L + gstep` made while the driver was not running (E6). |
+| I7 | The driver never reports a manual change that no person or other writer made: not from its own write, its rounding, a slow write, a failed write, a refused write, a restart, a reconnect, a unit flip, a new pick, a replayed event or a start on old state. |
+| I8 | No write carries the values the thermostat was last seen to hold, unless a write with other values is in flight or it carries a mode. |
 | I9 | The values shown to Control4 are the person's targets, never the shifted setpoints. |
-| I10 | A restart at any instant leaves the targets, the override flag and the applied offset as they were persisted. |
+| I10 | A restart at any instant leaves the targets, the override flag and the applied offset as they were persisted. The first poll after it changes them only by a manual change, or by "origin unknown", which moves the offset alone. |
+| I11 | Sends of the same values and mode with no confirmation between them are bounded: at most three less than 300 s apart; after the third, and after every refusal, the next waits at least 300 s, then 900 s, then 3600 s. (A restart starts the count again.) |
+| I12 | No implausible thermostat reading enters the gap, and nothing is sent between an implausible poll and the next plausible one. No sensor reading outside §5.1's range or beyond its gross-deviation limit enters `tavg`. |
+| I13 | A sensor that stopped measuring leaves the average within `S` of its last report, or within the stuck threshold when its last value keeps being re-sent and exclusion is on. |
+| I14 | One offset write moves `applied` by at most `L`, and upward in heat, emergency heat or auto by at most `U`. |
 
-I6 and I7 pull against each other under slow writes and coarse grids; finding the `G`, `tol` and write-confirmation rules where both hold is the simulation's first job.
+I6 and I7 pull against each other under slow writes, coarse grids and restarts; the chain (E14) and the start rule (E6) are where revision 2 draws the line, and the `persist_lag` and `restore` worlds measure both errors.
 
 ### 4.6 Known side effect (owner told, handoff)
 
 The wall display shows the shifted setpoint and the thermostat's own reading, so it disagrees with Control4 by the offset. A person who sets an absolute value at the wall sets it against that shifted display (T19): the status line reads "wall shows X (offset Y)", the `DEVICE_*_SETPOINT` variables carry the wall's values, and the manual explains it.
 
-### 4.7 Revision 2: rules from the edge-case research (D25; proposed)
+### 4.7 Revision 2: the rules and where they come from (D25; proposed)
 
-Each rule names its rows. Values are starting values for the study. Until #15 lands they bind nothing; they are what the owner is asked to approve at G1. The "Rows" column names edge-case rows (§11) or findings of the simulation (F1 to F7, [`comfortsim-model.md`](comfortsim-model.md) §8.1).
+This table is the index of what revision 2 added and why: each rule names its rows, and §4.1 to §4.5 carry it as exact steps, which win where the two differ. Values are starting values for the study. The rules are what the owner is asked to approve at G1. The "Rows" column names edge-case rows (§11) or findings of the simulation (F1 to F7, [`comfortsim-model.md`](comfortsim-model.md) §8.1).
 
 | # | Rule | Rows |
 |---|---|---|
-| E1 | **Limits: round, then move inward.** `want = rgrid(user + applied)`; a `want` beyond a limit by more than `tol` becomes the grid point at or inside that limit. Revision 1 rounds after the clamp, which on a whole-°F grid lands outside a limit the thermostat reports in tenths of a degree C. In auto, when neither delta adjustment fits inside the limits, nothing is sent and "targets do not fit the limits" is reported. The targets themselves are never cut: a limit that later widens lets them through. | T28, T29, K27 |
+| E1 | **Limits: round, then move inward.** `want = rgrid(user + applied)`; a `want` beyond a limit becomes the grid point at or inside that limit (`fit`, §4.1). Revision 1 rounds after the clamp, which on a whole-°F grid lands outside a limit the thermostat reports in tenths of a degree C. In auto, when neither delta adjustment fits inside the limits, nothing is sent and "targets do not fit the limits" is reported. The targets themselves are never cut: a limit that later widens lets them through. | T28, T29, K27 |
 | E2 | **The grid follows the thermostat.** Each poll's `tempUnits` picks the grid: 0 is whole °F, 1 is a Celsius step (0.5 °C until P15 measures it), each with its own `tol`; the `R` property becomes an override. At the poll that shows a flip, a setpoint within one step of the new grid of its `written` is taken into `written` without a manual change, and the flip itself starts no write. | T26, T23, K26 |
 | E3 | **Implausible polls.** A `spaceTemp` outside 0 to 50 °C, or exactly 255 (the placeholder an open-source integration sees after a restart), is absent: it adds no gap sample, and Control4 keeps the last value. A poll whose setpoints lie outside its own limits, or whose limits are out of order or outside 0 to 50 °C, is not used for step 2 and nothing is sent on it: the engine stays unsynced. | T11, T13 |
-| E4 | **Refused and lost writes are bounded.** An empty 2xx or `error: false` is accepted (the poll still confirms). `error: true` is a refusal, not a failure: the reason is logged and the same values are not sent again until the targets, the mode, the limits or the delta change. Anything else is `write_failed`. After three lost writes of the same values, re-sending stops, the status reads "the thermostat is not accepting writes", and one retry follows after 5 minutes, 15 minutes, then every hour. | T21, T41 |
-| E5 | **Step limits.** One offset write moves `applied` toward `target` by at most `L` (start 100), so the first sample after an outage, a preset's new sensor set or a person walking between rooms cannot step the setpoint by the whole clamp. In heat and emergency heat an upward move is at most `U` (start 55, one °F, under the usual differential that starts auxiliary heat). A property can switch the offset off in emergency heat. | S15, S38, S42, T30, T31 |
+| E4 | **Refused and lost writes are bounded.** An empty 2xx or `error: false` is accepted (the poll still confirms). `error: true` is a refusal, not a failure: the thermostat applied nothing, the reason is shown, and the same values wait for the back-off. Anything else is `write_failed`. After three lost writes of the same values, or one refusal, re-sending stops, the status says so, and one retry follows after 5 minutes, 15 minutes, then every hour (a lock or a utility event that ends is picked up without a click). New targets, a new mode, new limits or a new delta start afresh. | T21, T41 |
+| E5 | **Step limits.** One offset write moves `applied` toward `target` by at most `L` (start 100), so the first sample after an outage, a preset's new sensor set or a person walking between rooms cannot step the setpoint by the whole clamp. In heat, emergency heat and auto an upward move is at most `U` (start 55, one °F, under the usual differential that starts auxiliary heat). The way back to 0 with no fresh sensor is paced the same way. A property can switch the offset off in emergency heat. | S15, S38, S42, T30, T31 |
 | E6 | **A start with doubt.** The state is one table with a schema number and `saved_at`, written only when a persisted field changes. At the first poll after a start, a setpoint that differs from `written` is "origin unknown", not a manual change, when `dev - user` is on the grid and within `C + R`: `written = dev`, `applied = dev - user`, the targets and the override are kept. Anything else is a manual change as in revision 1. State older than 6 hours drops `pending` and reports "started from old state", with its age and the offer "Take targets from the thermostat". With no persisted state the targets come from read-only mirror properties, which are saved with the project; with neither, step 1 runs and the status reads "targets taken from the thermostat: check them". The cost: a small wall change made while the driver was down can be read as offset, not as a change; the `persist_lag` and `restore` worlds measure both errors. | K14, K15, K43, K44 |
 | E7 | **A new pick starts clean.** Pinning a different MAC resets `written`, `prev`, `pending`, `applied` and `dirty`, keeps the targets and the override, takes the first poll's setpoints as `written` without a manual change, then sends the targets. | T1 |
-| E8 | **A fight stops offset writes.** More than four manual changes in an hour, or a manual change equal to plus or minus `applied` within `P` of a driver write, suspends offset writes: the offset is held, not withdrawn, and the status reads "another writer is changing the setpoints". Changes are still adopted (D10). A click resumes. | T25, T10, K16 |
+| E8 | **A fight stops offset writes.** More than four manual changes in an hour, or two driver writes in a row put back within `P` to the values held before them, suspend offset writes: the offset is held, not withdrawn, and the status reads "another writer is changing the setpoints". Changes are still adopted (D10). A click resumes, and so do six hours without a manual change. (One write put back is a person at the wall, not a fight.) | T25, T10, K16 |
 | E9 | **The engine's clock is its own.** `now` advances by each tick's real gap, clamped to between 0 and three poll intervals, so a clock set forward or back moves no window. A gap over three intervals is `offline(now)`, then read first. Wall time is used only for `saved_at` and the schedule. | K45, K46 |
 | E10 | **The targets keep the delta.** In auto the glue keeps `user_cool - user_heat >= delta` on the grid by pushing the other target, and tells Control4 both. A change in the poll that shows a switch into auto, equal to the thermostat's own delta push, is adopted and labelled "moved by the thermostat for auto". | K28, T37 |
 | E11 | **A replayed event is not a target.** A scheduled event that the proxy sends again on connect (§6.2) reaches `user_target` only when that occurrence was not applied before; a replay never clears a hold. | K20, K21 |
@@ -289,19 +349,10 @@ Each rule names its rows. Values are starting values for the study. Until #15 la
 | E15 | **A restart keeps its pacing and its sensors** (F4). `start` sets `last_offset_write = now`. Sensor readings persist with their ages (§5.1 SG13), so the first poll after a restart has an average when the readings are still fresh, and the fail-safe does not write the offset away and back. | F4 |
 | E16 | **Control4 wins over a difference found at reconnect** (F6). When `user_target` ran while the engine was not synced, the first poll after it takes the device's setpoints as `written` without adding the difference to the targets, reports "changed while offline", and sends the Control4 targets. The order of a wall press and a Control4 change made while offline cannot be known from a poll; the Control4 change is the one that names absolute targets. | F6 |
 | E17 | **`written` is what the thermostat holds** (simulation finding M1). When a poll confirms a write, `written` takes the polled value, in the thermostat's tenths, not the value the driver sent. A later change at the wall is then measured from what the wall showed, and the driver's own rounding never reaches the person's target. | M1 |
-| E18 | **The fail-safe writes the offset away whatever its size** (M2). With no fresh sensor, an `applied` other than 0 is written to 0 at the next allowed write, even when it is under the deadband. The deadband for a whole-°F grid held in tenths is 60, one °F plus the rounding, not 56. | M2 |
+| E18 | **The fail-safe writes the offset away whatever its size** (M2). With no fresh sensor, an `applied` other than 0 is written toward 0 at each allowed write (E5 paces it), even when it is under the deadband. The deadband for a whole-°F grid held in tenths is 60, one °F plus the rounding, not 56. | M2 |
+| E19 | **What is sent is what the thermostat holds.** The whole-°F grid points are the tenths of a degree C the thermostat stores (78 °F is 2560, not 2556), and every write carries both setpoints, so the device always shows one whole pair the driver knows. A limit in tenths is then met exactly: 90 °F is 3220, the measured cool maximum. | M1, T28, F2 |
 
 E13 to E16 come from the simulation core's first clean run ([`comfortsim-model.md`](comfortsim-model.md) §8.1): revision 1 holds in a quiet world and breaks I7, I3 and I6 under write lag, restarts and tight targets. E17 and E18 come from the run on the thermostat as measured (§8.2 there), where the write-lag flaws disappear and E1, E15 and E16 matter most.
-
-Invariants revision 2 adds, and what I7 gains:
-
-| # | Invariant |
-|---|---|
-| I11 | Re-sends of the same values are bounded: three in a row at most, then E4's back-off; a refused value is not sent again while nothing changed. |
-| I12 | No sensor reading outside §5.1's range or beyond its gross-deviation limit enters `tavg`; no implausible thermostat reading enters the gap; nothing is sent on an implausible poll. |
-| I13 | A sensor that stopped measuring leaves the average within `S` of its last report, or within the stuck threshold when its last value keeps being re-sent and exclusion is on. |
-| I14 | One offset write moves `applied` by at most `L`, and upward in heat or emergency heat by at most `U`. |
-| I7 | also: not from a unit flip, a new pick, a replayed event, a start on old state, or a second engine. |
 
 ## 5. Sensor manager (D7, D16, D17)
 
@@ -408,7 +459,7 @@ Still to verify:
 
 `comfortsim`, in `~/projects/gpu-toolkit`, is specified in [`comfortsim-model.md`](comfortsim-model.md). It is built before the Lua and has two jobs:
 
-1. **Invariants.** Millions of timelines of §4 against a modelled thermostat, house, sensors, cloud, person and network; I1 to I10 judged against an independent reference model; mutations prove each invariant can fail. When the Lua engine exists (after G1), the same traces are replayed through it in CI and must match event for event.
+1. **Invariants.** Millions of timelines of §4 against a modelled thermostat, house, sensors, cloud, person and network; I1 to I14 judged against an independent reference model; mutations prove each invariant can fail. When the Lua engine exists (after G1), the same traces are replayed through it in CI and must match event for event.
 2. **Design study.** How clamp, window, deadband, pacing, grid and poll interval trade comfort against writes and compressor starts on an inverter system, across the range of answers the probe may give. Its tables go to the design review. The thermal model is a model: its numbers rank options, they do not predict the house.
 
 The edge-case rows that involve timing or a race are worlds, counters and mutations of the model ([`comfortsim-model.md`](comfortsim-model.md) §9, #15); §11 says for each row whether it is simulated, tested another way, or cannot be.
