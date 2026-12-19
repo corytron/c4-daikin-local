@@ -1,6 +1,6 @@
 # Status
 
-2026-12-18. **Design stage: nothing runs on the house.** Board: GitHub project 10 "Daikin driver".
+2026-12-19. **Driver build started (design D28): nothing runs on the house yet.** The owner put the driver first: the full driver is being built on the rules as proposed (#40), and the simulation study and the open edge-case investigations wait until it runs. Board: GitHub project 10 "Daikin driver".
 
 ## What runs on the house
 
