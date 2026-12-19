@@ -30,7 +30,7 @@
 --       now = function() return seconds end,                     -- any monotonic count of seconds
 --       after = function(seconds, fn) return handle end,         -- handle: a function or :Cancel()
 --       decode = function(text) return value end,                -- may raise or answer nil
---       on_poll = fn(poll), on_bad_poll = fn(reason, kind), on_write = fn(result, reason),
+--       on_poll = fn(poll), on_bad_poll = fn(reason, kind), on_write = fn(result, reason, seq, latest),
 --       on_online = fn(online), log = fn(level, text),           -- each optional
 --   })
 --   c:start()            polls now, then every `interval` s after the last poll ended
@@ -40,6 +40,11 @@
 --   c:identity(fn)       fn(info) or fn(nil, reason); asks made together share one `GET /`
 --   c:stop()             forgets everything waiting; a late answer is dropped unread
 --   c:online()           true, false, or nil before the first verdict
+--
+-- c:write(send) returns "queued" or "replaced" and the write's number; on_write gets that number and
+-- whether it is still the newest write asked for. The engine's write_failed and write_refused act on
+-- its newest send, so the driver passes them on only when `latest` is true; the fate of an older
+-- write is judged by the next poll.
 --
 -- Pacing: one request in flight; `gap` s (1) from the end of one request to the start of the next,
 -- `write_gap` s (3) from the end of one write to the start of the next; a write waits `settle` s (2)
@@ -260,6 +265,9 @@ function client.format_control(send)
 	if not whole(send.heat) or not whole(send.cool) then
 		return nil, "a setpoint is not a whole number of cC"
 	end
+	if send.heat < 0 or send.heat > 5000 or send.cool < 0 or send.cool > 5000 then
+		return nil, "a setpoint is outside 0 to 50 °C"
+	end
 	local body = "heatSetpoint=" .. wire(send.heat) .. "&coolSetpoint=" .. wire(send.cool)
 	if mode ~= nil then
 		body = "mode=" .. mode .. "&" .. body
@@ -316,7 +324,7 @@ function client.new(opts)
 			poll = opts.on_poll, bad_poll = opts.on_bad_poll, write = opts.on_write, online = opts.on_online,
 		},
 		_log = opts.log,
-		_stopped = true, _seq = 0, _ident = {}, _req_fails = 0, _backoff = 0, _poll_fails = 0,
+		_stopped = true, _seq = 0, _wseq = 0, _ident = {}, _req_fails = 0, _backoff = 0, _poll_fails = 0,
 	}, Client)
 	for key, value in pairs(client.DEFAULTS) do
 		local v = opts[key]
@@ -376,8 +384,9 @@ local function set_online(self, online)
 		say(self, "info", "dk.client: thermostat %s", online and "online" or "offline")
 		emit(self, "online", online)
 		if not online and self._write then -- section 7: unreachable stops writing; the queued write is not sent
+			local seq = self._write.seq
 			self._write = nil
-			emit(self, "write", "failed", "the thermostat is offline")
+			emit(self, "write", "failed", "the thermostat is offline", seq, seq == self._wseq)
 		end
 	end
 end
@@ -422,7 +431,7 @@ local function poll_done(self, now, status, body, err, detail)
 	end
 end
 
-local function write_done(self, now, status, body, err, detail)
+local function write_done(self, now, status, body, err, detail, seq)
 	self._last_write_end = now
 	self._due_poll = min(self._due_poll or math.huge, now + self.poll_after_write)
 	local result, reason
@@ -435,7 +444,7 @@ local function write_done(self, now, status, body, err, detail)
 	if result ~= "ok" then
 		say(self, "warn", "dk.client: write %s: %s", result, reason)
 	end
-	emit(self, "write", result, reason)
+	emit(self, "write", result, reason, seq, seq == self._wseq)
 end
 
 local function identity_done(self, waiting, status, body, err, detail)
@@ -469,7 +478,7 @@ local function finish(self, entry, status, body, err, detail)
 	if entry.kind == "poll" then
 		poll_done(self, now, status, body, err, detail)
 	elseif entry.kind == "write" then
-		write_done(self, now, status, body, err, detail)
+		write_done(self, now, status, body, err, detail, entry.seq)
 	else
 		identity_done(self, entry.waiting, status, body, err, detail)
 	end
@@ -480,9 +489,13 @@ end
 
 local function start_request(self, entry, method, path, body)
 	self._inflight = entry
-	entry.guard = self._after(self.timeout, function()
+	local armed, guard = pcall(self._after, self.timeout, function()
 		finish(self, entry, nil, nil, "timeout", string.format("no answer in %g s", self.timeout))
 	end)
+	if not armed then
+		return finish(self, entry, nil, nil, "transport", "the timer raised: " .. tostring(guard))
+	end
+	entry.guard = guard
 	local ok, err = pcall(self._transport, method, path, body, function(status, rbody, e, detail)
 		finish(self, entry, status, rbody, e, detail)
 	end)
@@ -514,7 +527,7 @@ pump = function(self)
 	if w_at and w_at <= now + EPS then
 		local w = self._write
 		self._write = nil
-		return start_request(self, { kind = "write" }, "POST", client.PATHS.control, w.body)
+		return start_request(self, { kind = "write", seq = w.seq }, "POST", client.PATHS.control, w.body)
 	end
 	if i_at and i_at <= now + EPS then
 		local waiting = self._ident
@@ -536,6 +549,8 @@ function Client:start()
 		return
 	end
 	self._stopped = false
+	self._poll_fails, self._req_fails, self._backoff, self._online = 0, 0, 0, nil
+	self._last_end, self._last_write_end = nil, nil
 	self._due_poll = self._now()
 	pump(self)
 end
@@ -548,7 +563,14 @@ function Client:stop()
 		cancel(self._inflight.guard)
 		self._inflight = nil
 	end
+	local write, waiting = self._write, self._ident
 	self._write, self._due_poll, self._ident = nil, nil, {}
+	if write then
+		emit(self, "write", "failed", "the client is stopped", write.seq, write.seq == self._wseq)
+	end
+	for _, fn in ipairs(waiting) do
+		pcall(fn, nil, "the client is stopped")
+	end
 end
 
 function Client:poll_now()
@@ -568,15 +590,19 @@ function Client:write(send)
 	if not body then
 		return nil, why
 	end
+	if self._online == false then -- section 7: no writes while unreachable; on reconnect a read comes first
+		return nil, "the thermostat is offline"
+	end
+	self._wseq = self._wseq + 1
 	local answer = "queued"
 	if self._write then
-		self._write.body = body
+		self._write.body, self._write.seq = body, self._wseq
 		answer = "replaced"
 	else
-		self._write = { body = body, queued_at = self._now() }
+		self._write = { body = body, queued_at = self._now(), seq = self._wseq }
 	end
 	pump(self)
-	return answer
+	return answer, self._wseq
 end
 
 function Client:identity(fn)

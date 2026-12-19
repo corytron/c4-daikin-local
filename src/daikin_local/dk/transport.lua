@@ -51,9 +51,13 @@ local function ipv4(address)
 		return nil
 	end
 	for _, part in ipairs({ a, b, c, d }) do
-		if #part > 3 or tonumber(part) > 255 then
+		-- no leading zero: the HTTP library would read 010 as octal
+		if #part > 3 or tonumber(part) > 255 or (#part > 1 and part:sub(1, 1) == "0") then
 			return nil
 		end
+	end
+	if tonumber(a) == 0 then
+		return nil
 	end
 	return address
 end
@@ -134,6 +138,14 @@ end
 local function classify(entry, responses, err_code, err_msg)
 	if entry.refused then
 		return nil, nil, "refused", entry.refused
+	end
+	if type(responses) == "table" then -- a redirect among the responses, in case the abort was not honoured
+		for _, response in ipairs(responses) do
+			local code = type(response) == "table" and tonumber(response.code)
+			if code and code >= 300 and code <= 399 then
+				return nil, nil, "refused", string.format("a redirect (HTTP %d); not followed", code)
+			end
+		end
 	end
 	err_code = tonumber(err_code) or 0
 	if err_code ~= 0 then

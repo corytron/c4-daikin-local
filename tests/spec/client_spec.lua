@@ -327,7 +327,7 @@ end
 local ALLOWED = { ["GET /"] = true, ["GET /query/info"] = true, ["POST /control"] = true }
 
 local function harness(opts)
-	local h = { clock = new_clock(), reqs = {}, polls = {}, bad = {}, writes = {}, online = {}, logs = {} }
+	local h = { clock = new_clock(), reqs = {}, polls = {}, bad = {}, writes = {}, wseq = {}, online = {}, logs = {} }
 	local o = {
 		transport = function(method, path, body, done)
 			assert.truthy(ALLOWED[method .. " " .. path], method .. " " .. path)
@@ -336,7 +336,10 @@ local function harness(opts)
 		now = h.clock.now, after = h.clock.after, decode = decode,
 		on_poll = function(poll) h.polls[#h.polls + 1] = poll end,
 		on_bad_poll = function(reason, kind) h.bad[#h.bad + 1] = { reason = reason, kind = kind } end,
-		on_write = function(result, reason) h.writes[#h.writes + 1] = { result = result, reason = reason } end,
+		on_write = function(result, reason, seq, latest)
+			h.writes[#h.writes + 1] = { result = result, reason = reason }
+			h.wseq[#h.wseq + 1] = { seq = seq, latest = latest }
+		end,
 		on_online = function(online) h.online[#h.online + 1] = online end,
 		log = function(level, text) h.logs[#h.logs + 1] = level .. " " .. text end,
 	}
@@ -766,5 +769,106 @@ describe("dk.client queue", function()
 		reqs[1].done(200, info())
 		c:stop()
 		assert.equal(0, clock.live())
+	end)
+end)
+
+describe("dk.client after review", function()
+	it("names the write each answer belongs to, and whether a newer one has been asked since", function()
+		local h = harness({ settle = 0 })
+		h.c:start()
+		h.good()
+		h.clock.advance(10)
+		local _, a = h.c:write({ heat = 2000, cool = 2220 })
+		local first = h.last()
+		assert.equal("POST", first.method)
+		local _, b = h.c:write({ heat = 2050, cool = 2270 }) -- queued behind the one in flight
+		assert.equal(a + 1, b)
+		h.clock.advance(0.05)
+		first.done(200, '{"error":true,"reason":"heatSetpoint out of range"}')
+		assert.same({ result = "refused", reason = "heatSetpoint out of range" }, h.writes[1])
+		assert.same({ seq = a, latest = false }, h.wseq[1]) -- not the engine's newest send: it must not drop that one
+		h.clock.advance(3.1)
+		assert.equal("heatSetpoint=20.5&coolSetpoint=22.7", h.last().body)
+		h.answer(200, "")
+		assert.same({ seq = b, latest = true }, h.wseq[2])
+	end)
+
+	it("puts no setpoint outside 0 to 50 °C on the wire", function()
+		for _, send in ipairs({
+			{ heat = 1e30, cool = 2220 }, { heat = 99999, cool = 2220 }, { heat = -15, cool = 2220 },
+			{ heat = 2000, cool = 5010 },
+		}) do
+			local body, why = client.format_control(send)
+			assert.is_nil(body)
+			assert.equal("a setpoint is outside 0 to 50 °C", why)
+		end
+		assert.equal("heatSetpoint=0.0&coolSetpoint=50.0", client.format_control({ heat = 0, cool = 5000 }))
+	end)
+
+	it("starts clean after a stop: three unanswered polls before offline again", function()
+		local h = harness()
+		h.c:start()
+		for _ = 1, 3 do
+			h.clock.advance(10.01)
+			h.clock.advance(31)
+		end
+		assert.same({ false }, h.online)
+		h.c:stop()
+		h.c:start()
+		assert.is_nil(h.c:online())
+		h.clock.advance(10.01) -- one unanswered poll after the restart
+		assert.same({ false }, h.online) -- no second verdict yet
+		assert.is_nil(h.c:online())
+	end)
+
+	it("answers what was waiting when it stops", function()
+		local h = harness({ settle = 600 })
+		h.c:start()
+		h.good()
+		h.c:write({ heat = 2000, cool = 2220 })
+		h.c:poll_now()
+		local told
+		h.c:identity(function(answer, why) told = { answer, why } end)
+		h.c:stop()
+		assert.same({ result = "failed", reason = "the client is stopped" }, h.writes[1])
+		assert.same({ nil, "the client is stopped" }, told)
+	end)
+
+	it("takes no write while the thermostat is offline: a read comes first (section 7)", function()
+		local h = harness({ settle = 0 })
+		h.c:start()
+		for _ = 1, 3 do
+			h.clock.advance(10.01)
+			h.clock.advance(31)
+		end
+		assert.same({ false }, h.online)
+		local n = #h.reqs
+		assert.same({ nil, "the thermostat is offline" }, { h.c:write({ heat = 2000, cool = 2220 }) })
+		h.clock.advance(5)
+		for i = n + 1, #h.reqs do
+			assert.equal("GET", h.reqs[i].method)
+		end
+	end)
+
+	it("frees the slot when the scheduler raises", function()
+		local h = harness()
+		local after, raise = h.clock.after, false
+		h.c = client.new({
+			transport = function(method, path, body, done)
+				h.reqs[#h.reqs + 1] = { method = method, path = path, body = body, done = done }
+			end,
+			now = h.clock.now, decode = decode,
+			after = function(delay, fn)
+				if raise and delay == 10 then
+					error("no timers left")
+				end
+				return after(delay, fn)
+			end,
+			on_bad_poll = function(reason, kind) h.bad[#h.bad + 1] = { reason = reason, kind = kind } end,
+		})
+		raise = true
+		h.c:start()
+		assert.is_false(h.c:busy())
+		assert.equal("failed", h.bad[1].kind)
 	end)
 end)

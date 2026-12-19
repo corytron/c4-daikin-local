@@ -168,4 +168,12 @@ describe("dk.transport", function()
 		assert.equal(2, c4.last_transfer().options.timeout)
 		assert.has_error(function() transport.new({}) end)
 	end)
+
+	it("takes no address an HTTP library could read another way", function()
+		for _, address in ipairs({ "010.0.2.180", "10.00.2.180", "0.0.0.0", "0.0.2.180", "10.0.2.0180" }) do
+			assert.is_nil(transport.ipv4(address))
+		end
+		assert.equal("10.0.2.180", transport.ipv4("10.0.2.180"))
+		assert.equal("10.0.2.10", transport.ipv4("10.0.2.10"))
+	end)
 end)
