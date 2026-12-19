@@ -266,6 +266,49 @@ The 18 places where the text was open or contradictory are answered in design §
 
 Not traced yet: the breaks in trials with no world at all (2,096 trials: I2 11, I5 24, I6 26, I7 35, I9 54), which matter most; I8; the wide profile's I11. Not exercised by any world: the suspension and `resume`, `return_to_targets`, `take_targets`.
 
+### 8.4 Revision 2, stage A, second run (2026-12-18, #15)
+
+Both models carry the answers of §8.3, and a twelfth world, `actions` (the driver's actions "Take targets from the thermostat" and "Return the thermostat to my targets", one of each in 5% of trials). Still not built: `second_engine`, `unit_flip`, `aux_stage`, and so not `static_grid` and `no_fight_detector`; the suspension is exercised only by chance and `resume` not at all. Parity holds on the CPU (24 trials of 3 h with every world and mutation on: 5,517 events, no difference); the port on the GPU was compared with its own eager run, not with the reference. 23 of 23 mutations trip in the suite's run (256 trials of 24 h each); the short table of 41 trials misses `wall_clock`. The suite passes (11 tests) and takes 13 to 14 minutes, which is too long to run at every change.
+
+The clean run, 150,000 trials of 24 h, trials with at least one break; "plain" is the 2,004 trials with no world, no lag above `G`, no failure, no schedule and no tight presets:
+
+| | measured | wide | first run measured | first run wide | plain | first run plain (2,096) |
+|---|--:|--:|--:|--:|--:|--:|
+| I1, I3, I4, I12, I14 | 0 | 0 | 89 (I3) | 59 (I3) | 0 | 0 |
+| I2 | 1,919 | 921 | 3,077 | 3,514 | 4 | 11 |
+| I5 | 1,016 | 378 | 1,852 | 2,802 | 8 | 24 |
+| I6 | 9,139 | 2,830 | 4,149 | 6,162 | 68 | 26 |
+| I7 | 20 | 847 | 2,918 | 11,180 | 0 | 35 |
+| I8 | 32 | 6 | 31 | 8 | 0 | 0 |
+| I9 | 8,722 | 4,144 | 11,268 | 13,653 | 17 | 54 |
+| I10 | 306 | 113 | 8,388 | 3,512 | 0 | 0 |
+| I11 | 4 | 2 | 15 | 92 | 0 | 0 |
+
+What the answers of §8.3 bought: the pacing holds everywhere (I3 is 0); a quiet house reports no manual change that nobody made (I7 plain 0, measured 20 in 105,002); a restart no longer moves the targets (I10 from 11,900 to 419). What rose: I6 on the measured thermostat, which is finding P2 below, an effect of §8.3's own answer R8.
+
+The plain trials' breaks were traced first, one minimal trial each (the toolkit's results file has them). All three are places where the rule and the judge disagreed, or where the rule was wrong on a target off the grid:
+
+| # | Finding | Breaks | Design §4 now |
+|---|---|---|---|
+| P1 | Offline, Control4 sets targets and then a person presses at the wall. "Changed while offline" keeps Control4's targets (E16), and the judge kept measuring against the wall's | I2, I9 | The rule stands. §4.5 defines the person's target for the judge: where the contract decides between two sources, the judge follows it, in I2, I5, I6 and I9 |
+| P2 | Outside auto, the setpoint the mode does not use gives way to keep the gap on the wire (E13), and the judge read that as undoing a person's change to it. Most of plain I6 (63 of 68 on the measured thermostat) | I6 | I6's "never undone" is judged on the setpoints the mode uses; the target keeps the person's value and I9 still judges it |
+| P3 | A target that Control4 set between two whole °F (19.7 °C shows as 67 °F), then one press up at the wall: the target became 20.3 °C, whose grid point is 69 °F, while the wall shows the 68 °F the person pressed to. Nothing was sent, and the fail-safe's end state was a step off | I5 | A manual change moves the target by as many grid steps as the wall moved (`gmove`, §4.1), so on whole °F the target ends on the whole °F the wall shows |
+
+The start on lagged state (`persist_lag`: the last persisted change never reached the disk), counted at the first poll after a start on state under six hours old:
+
+| Outcome | measured | wide |
+|---|--:|--:|
+| "origin unknown", and it was the driver's own write (right) | 262 | 223 |
+| "origin unknown", and it took a person's or Control4's lost change for offset (wrong) | 1,556 | 718 |
+| "manual change", and it was a lost change (right) | 1,702 | 563 |
+| "manual change", and it was the driver's own write (wrong) | 11 | 10 |
+
+So in these draws E6's fresh-start rule is right when it says "manual change" (99%) and wrong four times in five when it says "origin unknown". How often each side comes up depends on how many changes people make against how many offset writes the driver makes, and the draws have people changing setpoints up to eight times a day; the cost of either error is bounded by one offset step plus a grid step (about 3 °F). The rule is not changed here. Two things decide it before G1: the controller check of whether persisted state can lag at all (#16), and a study sweep of the rule's window against the rate of people's changes (§9.4, `origin`).
+
+The other answers (design §4, the same pull request): a doubtful start that takes the thermostat's setpoints clears the doubt, and so does `take_targets`; "the hold" in the start rules is the override flag; the base tie uses the poll's mode; the hourly write is the whole table (the model's `persist_lag` loses everything since before the last change, which is the harsher reading); "taking writes" in I5 is outside a refusal and outside E4's back-off. A start with neither persisted state nor the mirror is a new install: the thermostat's setpoints become the targets, an offset that was in them stays (at most the clamp plus a grid step), and the judge follows (that was most of `state_lost`'s I9 and I2: 7,176 and 2,204 trials).
+
+Not traced yet: I10 under `replay` (338 trials), I8 (38), I11 (6), and the wide profile's remaining I7 (847, mostly with a write lag above `G`). One GPU turn took about 180 s at 8,000 trials on a loaded host; the default goes to 3,000.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
@@ -297,6 +340,7 @@ The study (§7) runs on the result. Names are fixed here so the three documents,
 | `replay` | the scheduled event in force is sent again at every reconnect and restart | K20 | I6 (a hold survives) |
 | `stall`, `clock_jump` | ticks stop for minutes to hours; the wall clock jumps either way | K45, K46 | I3, I4, I5 |
 | `auto_targets` | Control4 sets targets closer than the delta | K28 | I1 |
+| `actions` | the driver's actions "Take targets from the thermostat" and "Return the thermostat to my targets" are run | K15, K12 | I10, I5 |
 
 Sensor draws: `resend` (the cloud repeats the last value every 180 s, also after the sensor died; S9, S20; I13), `low_noise` (a steady room that reports no change; S8; false stale count), `quantized` (whole °F or 0.5 °C sources; S7), `bad_value` (0 °C, −500.2 °F, 100 °C, alone or on every sensor after their hub restarts; S2; I12), `wrong_scale` (S3, K42), `drift_death` (S17), `flap` (S16), `register` (S27), `closed_room` (S29), `window` (S28), `feels_like` (a bias that moves with humidity; S24), `zero_weights` (S34), sensor state across restarts (S13), cloud loss for days (S12), and for occupancy `pet`, `blind`, `flap_occ` and stale occupancy (S39 to S43).
 
@@ -326,7 +370,7 @@ Design §4.5's I11 to I14 and the wider I7. Counters: `sentinel_writes` (writes 
 
 ### 9.4 Study sweeps
 
-`outlier` (the SG5 limit 200 to 800, exclusion on and off, with sun), `quantization` (source resolution against `S`: false stale count), `sensor_lag` (cloud delay 0 to 900 s against preset steps), `bias` (0 to 150: time at the clamp), `step` (`L` and `U` against recovery time and minutes of auxiliary heat). `sensors` gains the least fresh count and the rejoin rule; `occupancy` gains the step limit; `attic` and `safeguards` are split by heat and cool (S30).
+`outlier` (the SG5 limit 200 to 800, exclusion on and off, with sun), `quantization` (source resolution against `S`: false stale count), `sensor_lag` (cloud delay 0 to 900 s against preset steps), `bias` (0 to 150: time at the clamp), `step` (`L` and `U` against recovery time and minutes of auxiliary heat), `origin` (the fresh-start window of E6, from off to `L + gstep`, against the rate of people's changes: the two errors of §8.4's table). `sensors` gains the least fresh count and the rejoin rule; `occupancy` gains the step limit; `attic` and `safeguards` are split by heat and cool (S30).
 
 ### 9.5 Not on the GPU
 
