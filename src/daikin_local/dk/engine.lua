@@ -37,7 +37,7 @@ engine.REPORTS = {
 
 engine.DEFAULTS = {
 	C = 200, W = 900, B = 30, P = 600, L = 100, U = 55, G = 60, tol = 5, Fn = 4, R = 50,
-	averaging = true, eheat_offset = true, grid = "follow", origin = "both",
+	averaging = true, eheat_offset = true, grid = "follow", origin = "both", steps = "fine",
 }
 
 local ORIGINS = { off = 0, step = 1, both = 2 }
@@ -121,49 +121,90 @@ function engine.new(config)
 	s.origin = type(cfg.origin) == "number" and cfg.origin or ORIGINS[cfg.origin]
 	assert(s.origin, "origin is off, step or both")
 	s.fixed_grid = cfg.grid ~= "follow" and cfg.grid or nil
+	assert(cfg.steps == "fine" or cfg.steps == "whole", "steps is fine or whole")
+	s.fine = cfg.steps == "fine" -- on a Fahrenheit display what is sent lies on the tenths of a degree C (D30)
 	-- model: the six-entry ring of the manual changes holds Fn + 1 times, enough to see "more than Fn"
 	s.mt_keep = max(5, cfg.Fn + 1)
 	reset(s, 0)
 	return s
 end
 
--- The grid (§4.1), on the engine's current units; no units yet is the Celsius grid (model: un = -1).
-function Engine:gstep()
+-- The grids (§4.1), on the engine's current units; no units yet is the Celsius grid (model: un = -1).
+-- Two of them: the person's grid, on which the targets, the wall and Control4 count (whole °F, or the Celsius
+-- step R), and the grid of what is sent, which on the fine grid (D30) is the thermostat's tenths of a degree C.
+local function wfloor(x)
+	local F = fof(x) + 1
+	for _ = 1, 3 do
+		if cf(F) > x then
+			F = F - 1
+		end
+	end
+	return cf(F)
+end
+
+local function wceil(x)
+	local F = fof(x) - 1
+	for _ = 1, 3 do
+		if cf(F) < x then
+			F = F + 1
+		end
+	end
+	return cf(F)
+end
+
+-- The person's grid.
+function Engine:tstep()
 	return self.un == 0 and 60 or self.R
 end
 
-function Engine:rgrid(x)
+function Engine:tfloor(x)
 	if self.un == 0 then
-		return cf(fof(x))
-	end
-	local R = self.R
-	return fdiv(2 * x + R, 2 * R) * R
-end
-
-function Engine:gfloor(x)
-	if self.un == 0 then
-		local F = fof(x) + 1
-		for _ = 1, 3 do
-			if cf(F) > x then
-				F = F - 1
-			end
-		end
-		return cf(F)
+		return wfloor(x)
 	end
 	return fdiv(x, self.R) * self.R
 end
 
-function Engine:gceil(x)
+function Engine:tceil(x)
 	if self.un == 0 then
-		local F = fof(x) - 1
-		for _ = 1, 3 do
-			if cf(F) < x then
-				F = F + 1
-			end
-		end
-		return cf(F)
+		return wceil(x)
 	end
 	return -fdiv(-x, self.R) * self.R
+end
+
+-- The grid of what is sent: nil on whole °F, else its step.
+function Engine:sstep()
+	if self.un ~= 0 then
+		return self.R
+	end
+	return self.fine and 10 or nil
+end
+
+function Engine:gstep()
+	return self:sstep() or 60
+end
+
+function Engine:rgrid(x)
+	local R = self:sstep()
+	if R == nil then
+		return cf(fof(x))
+	end
+	return fdiv(2 * x + R, 2 * R) * R
+end
+
+function Engine:gfloor(x)
+	local R = self:sstep()
+	if R == nil then
+		return wfloor(x)
+	end
+	return fdiv(x, R) * R
+end
+
+function Engine:gceil(x)
+	local R = self:sstep()
+	if R == nil then
+		return wceil(x)
+	end
+	return -fdiv(-x, R) * R
 end
 
 -- fit [E1]: the grid point, and whether one fits.
@@ -178,7 +219,8 @@ function Engine:fit(x, lo, hi)
 	return g, g <= hi
 end
 
--- gmove [E19]: x moved by as many grid steps as lie between a and b.
+-- gmove [E19]: x moved by as many of the person's grid steps as lie between a and b; on a Fahrenheit display
+-- by the whole degrees the wall's display moved, on the fine grid too (D30).
 function Engine:gmove(x, a, b)
 	if self.un == 0 then
 		return cf(fof(x) + fof(b) - fof(a))
@@ -298,11 +340,11 @@ function Engine:send(now, rep)
 	-- 2 [E10]
 	if mm == AUTO and self.uc - self.uh < dl then
 		if self.lm == "cool" then
-			self.uh = self:gfloor(self.uc - dl)
+			self.uh = self:tfloor(self.uc - dl)
 		else
-			local nc = self:gceil(self.uh + dl)
+			local nc = self:tceil(self.uh + dl)
 			if nc > cmax then
-				self.uh = self:gfloor(self.uc - dl)
+				self.uh = self:tfloor(self.uc - dl)
 			else
 				self.uc = nc
 			end
@@ -434,9 +476,9 @@ end
 
 -- poll step 3.3: a setpoint differs from the base.
 function Engine:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta)
-	local tol, gs, C = self.tol, self:gstep(), self.C
+	local tol, gs, ts, C = self.tol, self:gstep(), self:tstep(), self.C
 	local mh, mc = abs(dh) > tol, abs(dc) > tol
-	if flip and abs(dh) <= gs and abs(dc) <= gs then
+	if flip and abs(dh) <= ts and abs(dc) <= ts then
 		return -- [E2]
 	end
 	if self.c4u then -- [E16]
@@ -468,15 +510,15 @@ function Engine:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta)
 		sh = mh and abs(fof(heat) - fof(heat - dh)) or 0
 		sc = mc and abs(fof(cool) - fof(cool - dc)) or 0
 	else
-		local half = fdiv(gs, 2)
-		sh = mh and fdiv(abs(dh) + half, gs) or 0
-		sc = mc and fdiv(abs(dc) + half, gs) or 0
+		local half = fdiv(ts, 2)
+		sh = mh and fdiv(abs(dh) + half, ts) or 0
+		sc = mc and fdiv(abs(dc) + half, ts) or 0
 	end
 	self.lm = sh > sc and "heat" or (sc > sh and "cool" or "both")
 	if mode == AUTO and self.uc - self.uh < delta then -- the rule of send step 2, on the poll's delta [E10]
-		local nc = self:gceil(self.uh + delta)
+		local nc = self:tceil(self.uh + delta)
 		if self.lm == "cool" or nc > lim[4] then
-			self.uh = self:gfloor(self.uc - delta)
+			self.uh = self:tfloor(self.uc - delta)
 		else
 			self.uc = nc
 		end

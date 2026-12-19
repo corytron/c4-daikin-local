@@ -30,6 +30,7 @@ end
 
 -- Replays one trace; returns the number of events, and nil or a description of the first difference.
 local function replay(trace)
+	trace.cfg.steps = "whole" -- the GPU model has whole °F and Celsius grids; the fine grid (D30) has its own cases below
 	local e = engine.new(trace.cfg)
 	for j, ev in ipairs(trace.events) do
 		local name, now = ev[1], ev[2]
@@ -248,5 +249,76 @@ describe("dk.engine persisted()", function()
 		table.sort(keys)
 		assert.are.same({ "applied", "c4_unsynced", "chain", "have_held", "have_state", "held_cool", "held_heat",
 			"last_moved", "override", "schema", "suspended", "user_cool", "user_heat" }, keys)
+	end)
+end)
+
+-- The fine grid (design §4.1, D30): on a Fahrenheit display what is sent lies on the thermostat's tenths of a
+-- degree C, while the person's targets, the wall and Control4 count whole °F. The GPU model has no such grid,
+-- so these cases are written by hand from §4.1.
+describe("dk.engine on the fine grid", function()
+	local LIM = { 1000, 3020, 1200, 3220 }
+
+	-- Polls every 30 s from t0 to t1 in heat mode, the thermostat holding what was last sent; the first write.
+	local function run(e, t0, t1, heat, cool, tstat, tavg)
+		local first
+		for t = t0, t1, 30 do
+			local send = e:poll(t, 1, heat, cool, tstat, LIM, 200, 0, tavg)
+			if send then
+				first = first or { t = t, heat = send.heat, cool = send.cool }
+				heat, cool = send.heat, send.cool
+			end
+		end
+		return first, heat, cool
+	end
+
+	it("sends an offset under one °F as tenths, where whole steps send nothing", function()
+		local e = engine.new({ steps = "fine" })
+		e:start(0, nil, nil, nil)
+		-- 68 °F and 78 °F; the rooms average 0.9 °F under the thermostat's own reading
+		local first = run(e, 0, 1800, 2000, 2560, 2000, 1950)
+		assert.are.same({ t = 600, heat = 2050, cool = 2610 }, first)
+		assert.are.same({ heat = 2000, cool = 2560 }, e:shown()) -- the person's targets stay whole °F
+
+		local w = engine.new({ steps = "whole" })
+		w:start(0, nil, nil, nil)
+		assert.is_nil((run(w, 0, 1800, 2000, 2560, 2000, 1950)))
+	end)
+
+	it("counts a press at the wall in the whole degrees its display moved", function()
+		local e = engine.new({ steps = "fine" })
+		e:start(0, nil, nil, nil)
+		local _, heat, cool = run(e, 0, 900, 2000, 2560, 2000, 1950)
+		assert.are.equal(2050, heat) -- 68.9 °F, which the wall shows as 69
+		-- one press up at the wall: 69 to 70 °F, which the thermostat holds as 21.1
+		local send, rep = e:poll(930, 1, 2110, cool, 2000, LIM, 200, 0, 1950)
+		local manual = false
+		for _, r in ipairs(rep) do
+			manual = manual or r == "manual_change"
+		end
+		assert.is_true(manual)
+		assert.are.equal(2060, e:shown().heat) -- the target went from 68 to 69 °F, one degree as pressed
+		assert.is_nil(send) -- 69 °F and the offset of 0.9 °F is the 21.1 the wall already holds
+	end)
+
+	it("meets a limit in tenths exactly", function()
+		local e = engine.new({ steps = "fine" })
+		e:start(0, nil, nil, nil)
+		-- 86 °F against a heat maximum of 30.2 (86.4 °F), and 90 °F at the cool maximum of 32.2
+		local first = run(e, 0, 1800, 3000, 3220, 3000, 2950)
+		assert.are.same({ t = 600, heat = 3020, cool = 3220 }, first)
+	end)
+
+	it("keeps the gap between the targets in whole °F", function()
+		local e = engine.new({ steps = "fine" })
+		e:start(0, nil, nil, nil)
+		e:poll(0, 3, 2000, 2560, 2200, LIM, 200, 0, nil) -- auto, 68 and 78 °F
+		e:user_target(30, 2110, 2220, "heat", false, nil) -- 70 and 72 °F: inside the gap of 2.0
+		assert.are.same({ heat = 2110, cool = 2330 }, e:shown()) -- cool gives way to 74 °F, not to 23.1
+	end)
+
+	it("refuses a steps value it does not know", function()
+		assert.has_error(function()
+			engine.new({ steps = "tenths" })
+		end)
 	end)
 end)
