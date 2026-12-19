@@ -118,7 +118,7 @@ One JSON object per line:
 
 The reference model judges `design.md` I1 to I10 for every trial, from the world's own truth (what each actor really did), not from the engine's view. One counter per invariant, plus:
 
-- `device_race`: a wall press that the thermostat itself overwrote because a driver write landed after it (inside the write lag). Counted, excluded from I6: no driver rule can prevent it, only a shorter lag.
+- `device_race`: a wall press that the thermostat itself overwrote because a driver write landed after it (inside the write lag). Counted, excluded from I6: no driver rule can prevent it, only a shorter lag. That holds when no poll showed the press before the write landed; a press that a poll showed is adopted by the driver, stays the person's target for the judge, and the driver's next write restores it.
 - `lost_resend`: writes sent again after being judged lost.
 - `false_lost`: a write judged lost that then landed (the lag exceeded `G`).
 
@@ -499,6 +499,33 @@ I13 without `persist_lag` fell from 250 to 109, 97 of them under `stall`. The tr
 | W4 | The judge moved a whole-°F target on a wall change whose net was zero | I6, I9 (one trial traced) | A fault of the judge, fixed in the models |
 
 Not built yet: the remaining sensor draws and trace events of §8.8, and a sensor world of the reference's own.
+
+### 8.10 Stage B third run (2026-12-19, #15)
+
+Both models rebuilt on §8.9's three answers, with a mutation for each; 35 of 35 trip (the one for the gap restored after a press in auto is weak, 14 of 256 trials, because the thermostat keeps its own gap). Parity: CPU 72 trials of 3 h (17,192 events), GPU 36 of 1 h, no difference. The suite passes (12 tests, 424 s on a loaded host).
+
+60,000 trials of 24 h, `origin` `both`, sensors on, trials with at least one break (in brackets: §8.9):
+
+| | measured (41,931) | measured without `persist_lag` (35,725) | wide (18,069) | plain (702) |
+|---|--:|--:|--:|--:|
+| I1, I3, I4, I8, I12, I14 | 0 | 0 | 0 | 0 |
+| I2 | 24 (25) | 4 (5) | 82 (79) | 0 |
+| I5 | 36 (37) | 17 (17) | 57 (57) | 0 |
+| I6 | 153 (164) | 40 (49) | 250 (247) | 0 |
+| I7 | 11 (10) | 0 (0) | 344 (361) | 0 |
+| I9 | 560 (572) | 66 (75) | 478 (481) | 0 |
+| I10 | 33 (78) | 4 (47) | 13 (23) | 0 |
+| I11 | 0 | 0 | 2 (2) | 0 |
+| I13 | 61 (127) | 50 (109) | 26 (54) | 0 |
+
+| # | Finding | Breaks | Now |
+|---|---|---|---|
+| X1 | A message that reached the driver while it was down is processed at the start and counted as new (an occupancy report 1,950 s old in real time, 1,080 s by the manager) | I13 (two trials traced) | Design §5.2 `start`: as after a gap, a message processed before the first tick is recorded as of `now - age`; the sources are asked at that tick |
+| X2 | Targets that Control4 left closer than `delta`, with no send before a restart, are pushed apart by the first send after it | I10 (4 on the measured thermostat without `persist_lag`) | I10 allows that push: it was owed before the restart |
+| X3 | The new base rule made six trials worse on I2 or I6 and better on I7. Replayed under both rules by the coordinator (trial 1124): a slow write was in flight when a person pressed heat up 2 °F. The smallest sum read the poll as the write landed and both setpoints moved one step, a wrong target, and then reported the late landing as a second manual change (I7). The fewest setpoints read it as the press it was. The breaks under the new rule come from the judge, which dropped the press when the late write overwrote the thermostat, although a poll had shown it and the driver had adopted it | I2, I6 (judge) | The rule stands. `device_race` (§5): a press is dropped by the judge only when no poll showed it before the write landed |
+| X4 | "Origin unknown" took a press made 10 s after a restart, in auto, where the thermostat moved both setpoints | I9, I6 (one trial) | The stated cost of `both` (U9) |
+
+Not traced to its cause: one I9/I6 trial under `replace` (the event lies before the printed lines). Not built yet: the remaining sensor draws and trace events of §8.8, and a sensor world of the reference's own.
 
 ## 9. Revision 2 (design §4, #15)
 
