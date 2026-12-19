@@ -46,6 +46,7 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D25 | The edge-case rows are decided as §11 lists them (automatic, offered, or forbidden without a click), each written into the section it bears on; the engine rules among them are revision 2 (§4.7) | proposed (research of 2026-12-18); the owner approves at G1 |
 | D27 | **The thermostat's schedule has to be, and stay, switched off; the driver cannot do it and only watches for it.** The Local API refuses the cloud API's `scheduleEnabled` key (§2.1), so switching it off is a setup step in the manual, and the driver detects a schedule that seems to be on and reports it (§7) | decided (owner, 2026-12-18, after the key was measured as refused) |
 | D26 | The first install in the house project declares the final proxy, static capabilities and sensor bindings (§6.1). The skeleton and every check build keep out of the house project under the release file name | in force now (K7: a device added without its proxy can never gain one); the owner confirms at G1 |
+| D28 | **Driver first.** The full driver is built now on the rules as this contract proposes them (D25), in the order of #40. Further simulation runs, the design study (§8, #3), the traces still open in #15 and the probe items the driver does not need wait until a working driver runs in the house beside the stock driver (D20). The sensors are ecobee sensors added in Composer through the ecobee driver; the sensor manager's starting values are tuned for how those report once #4 has measured it. The gates keep their content; G1's review happens on the running driver | decided (owner, 2026-12-19) |
 
 ## 1. Gates (D3)
 
@@ -58,7 +59,7 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | G4 v0.3 | periods and occupancy | |
 | G5 Cut-over | the stock driver removed | |
 
-What runs before G1: the repository and its kit, this contract, and the simulation of §8. The simulation needs no thermostat, and its study is input to the design review. Before G1 `src/` holds only the skeleton of [`scaffold-design.md`](scaffold-design.md) §5: a driver that loads and does nothing. No engine, sensor, client or proxy code before G1.
+What runs before G1: the repository and its kit, this contract, and the simulation of §8. The simulation needs no thermostat, and its study is input to the design review. Before G1 `src/` holds only the skeleton of [`scaffold-design.md`](scaffold-design.md) §5: a driver that loads and does nothing. No engine, sensor, client or proxy code before G1: that held until 2026-12-19, when the owner put the driver first (D28). The code now follows this contract as proposed, module by module (#40), and the review of G1 is made on the running driver.
 
 **No-go** (handoff): if the One Touch does not serve `/query/info` or does not accept setpoint writes reliably, stop and bring the owner two fallbacks: a proxy on the stock driver, or Daikin's cloud API. D15 keeps the engine usable on either.
 
