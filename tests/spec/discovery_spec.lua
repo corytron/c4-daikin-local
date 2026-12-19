@@ -23,8 +23,9 @@ local function entry(o)
 	if o.drop then
 		txt[o.drop] = nil
 	end
-	return { instance = o.name or "Thermostat A", address = o.address or A_IP, port = o.port or 80, ttl = o.ttl or 120,
-		txt = txt }
+	local name = o.name or "Thermostat A"
+	return { instance = name, key = name:lower(), address = o.address or A_IP, port = o.port or 80,
+		ttl = o.ttl or 120, txt = txt }
 end
 
 local function harness(extra)
@@ -264,8 +265,11 @@ describe("dk.discovery", function()
 			assert.are.same({ from = A_IP, to = B_IP, port = 80 }, h.has("address_changed"))
 			assert.are.equal("address changed from 10.0.2.180 to 10.0.2.181", h.d:status())
 			assert.are.equal(B_IP, h.saved.address)
-			assert.is_true((h.d:writes_allowed()))
 			assert.are.equal(0, h.clock.pending() - 1) -- only the slow schedule is left
+			-- m1: the next poll is a read (I4); no write before it answered at the new address.
+			assert.are.same({ false, "waiting for a poll at 10.0.2.181" }, { h.d:writes_allowed() })
+			h.d:poll_result(true, {})
+			assert.is_true((h.d:writes_allowed()))
 		end)
 
 		it("DF4: an answer GET / does not confirm moves nothing", function()
@@ -303,8 +307,15 @@ describe("dk.discovery", function()
 			h.web[FAR_IP .. ":80"] = GOOD
 			h.d:heard({ entry({ address = FAR_IP }) }, {})
 			assert.are.same({ A_IP, 80 }, { h.d:target() })
-			-- It is listed, so it can be picked again.
-			h.d:pick(A_MAC)
+			-- It is listed apart, so it can be picked again (T14).
+			local row
+			for _, text in ipairs(h.d:rows()) do
+				if text:find(FAR_IP, 1, true) then
+					row = text
+				end
+			end
+			assert.truthy(row:find("not followed", 1, true))
+			h.d:pick(row)
 			assert.are.same({ FAR_IP, 80 }, { h.d:target() })
 		end)
 
@@ -430,16 +441,55 @@ describe("dk.discovery", function()
 			assert.is_true((h.d:writes_allowed()))
 		end)
 
-		it("DF9: the pinned MAC at another address while every poll answers: doubt at once, then the move", function()
+		it("B1, DF4, DF9: the pinned MAC at another address while polls answer: doubt, writes stop, nothing moves",
+			function()
+				local h = picked()
+				h.web[B_IP .. ":80"] = GOOD
+				h.d:heard({ entry({ address = B_IP }) }, {})
+				assert.truthy(h.has("identity_in_doubt"))
+				local why = "identity in doubt: the picked thermostat announced at 10.0.2.181 port 80"
+				assert.are.same({ false, why }, { h.d:writes_allowed() })
+				assert.are.equal(why, h.d:status())
+				assert.are.same({ A_IP, 80 }, { h.d:target() })
+				assert.are.same({}, h.moved)
+				assert.is_nil(h.has("address_changed"))
+			end)
+
+		it("B1, DF6: a typed address is never overridden by an announcement, online or offline", function()
 			local h = picked()
 			h.web[B_IP .. ":80"] = GOOD
-			h.defer = true
-			h.d:heard({ entry({ address = B_IP }) }, {})
-			assert.truthy(h.has("identity_in_doubt"))
-			assert.is_false((h.d:writes_allowed()))
-			h.deferred()
+			h.d:typed(B_IP, nil)
+			h.d:heard({ entry() }, {})
 			assert.are.same({ B_IP, 80 }, { h.d:target() })
+			fail_polls(h.d, 3)
+			h.d:heard({ entry() }, {})
+			assert.are.same({ B_IP, 80 }, { h.d:target() })
+			assert.are.same({}, h.moved)
+		end)
+
+		it("M1, DF9: a full list does not switch off the check for another MAC at the polled address", function()
+			local h = picked()
+			for i = 1, discovery.MAX_ROWS do
+				h.d:heard({ entry({ mac = string.format("00:00:5E:00:53:%02X", i), address = B_IP, name = "F" .. i,
+					ttl = 4500 }) }, {})
+			end
+			h.d:heard({ entry({ mac = B_MAC, name = "Thermostat B" }) }, {})
+			assert.are.same({ false, "identity in doubt: 00:53:D2 announced at 10.0.2.180" }, { h.d:writes_allowed() })
+		end)
+
+		it("M3, DF6, DF9: a typed host name on a pinned device does not leave it read-only", function()
+			local h = picked()
+			h.web["tstat.local:80"] = GOOD
+			h.d:typed("tstat.local", nil)
 			assert.is_true((h.d:writes_allowed()))
+			for _ = 1, 20 do
+				h.d:heard({ entry() }, {})
+				h.clock.advance(180000)
+			end
+			assert.is_true((h.d:writes_allowed()))
+			h.d:poll_result(true, { name = "Thermostat A" })
+			h.d:poll_result(true, { name = "Room B" }) -- the name check still runs
+			assert.is_false((h.d:writes_allowed()))
 		end)
 
 		it("DF9, T14: nothing is written to an address whose last GET / did not match", function()
@@ -461,6 +511,18 @@ describe("dk.discovery", function()
 			h.d:poll_result(true, { name = "Thermostat B" }) -- polls at .180 now reach B
 			h.d:heard({ entry({ address = B_IP }) }, {})
 			assert.are.equal(A12, h.d:pin_mac())
+			assert.are.same({ A_IP, 80 }, { h.d:target() }) -- nothing moves while polls answer (B1)
+			assert.is_false((h.d:writes_allowed()))
+			-- The dealer picks A where it is announced now; the same MAC, so no reset.
+			local row
+			for _, text in ipairs(h.d:rows()) do
+				if text:find(B_IP, 1, true) and text:find("00:53:D1", 1, true) then
+					row = text
+				end
+			end
+			local ok
+			h.d:pick(row, function(r) ok = r end)
+			assert.is_true(ok)
 			assert.are.same({ B_IP, 80 }, { h.d:target() })
 			assert.is_true((h.d:writes_allowed()))
 			assert.are.same({}, h.resets)
@@ -567,6 +629,68 @@ describe("dk.discovery", function()
 			h.d:start()
 			assert.is_nil(h.d:target())
 			assert.are.equal("no thermostat picked", h.d:status())
+		end)
+
+		it("m2: a GET / that never calls back does not block later follows", function()
+			local h = picked()
+			fail_polls(h.d, 3)
+			h.web[B_IP .. ":80"] = GOOD
+			h.defer = true
+			h.d:heard({ entry({ address = B_IP }) }, {}) -- its callback is lost
+			h.defer = false
+			h.clock.advance(31000)
+			h.d:heard({ entry({ address = B_IP }) }, {})
+			assert.are.same({ B_IP, 80 }, { h.d:target() })
+		end)
+
+		it("m3: ports up to 65535 are taken, from the record and typed", function()
+			assert.are.equal(10080, discovery.thermostat(entry({ port = 10080 })).port)
+			assert.is_nil(discovery.thermostat(entry({ port = 65536 })))
+			local h = picked()
+			h.web[A_IP .. ":65535"] = GOOD
+			h.d:typed(A_IP, "65535")
+			assert.are.same({ A_IP, 65535 }, { h.d:target() })
+		end)
+
+		it("m4, T9: a goodbye removes only the row of that record", function()
+			local h = harness()
+			h.d:start()
+			h.d:heard({ entry({ mac = B_MAC, address = B_IP, name = "a,b" }),
+				entry({ mac = "00:00:5E:00:53:D3", address = B_IP, name = "a?b" }) }, {})
+			h.d:heard({}, { "a,b" })
+			local rows = h.d:rows()
+			assert.are.equal(1, #rows)
+			assert.truthy(rows[1]:find("00:53:D3", 1, true))
+		end)
+
+		it("m5: a pinned-MAC record that was not followed leaves the pinned row as it was", function()
+			local h = picked()
+			h.clock.advance(400000)
+			h.d:heard({ entry({ address = FAR_IP, name = "Forged" }) }, {})
+			local rows = h.d:rows()
+			assert.are.equal("Thermostat A (ONETOUCH) 10.0.2.180 00:53:D1 picked; not announced since 6 min ago", rows[1])
+			assert.are.equal("Thermostat A", h.d:info().name)
+		end)
+
+		it("m6: after stop() nothing re-arms a timer or asks", function()
+			local h = picked()
+			h.d:stop()
+			local asks = h.asks
+			fail_polls(h.d, 3)
+			h.d:heard({ entry({ mac = B_MAC }) }, {})
+			assert.are.equal(0, h.clock.pending())
+			assert.are.equal(asks, h.asks)
+		end)
+
+		it("a clock that goes back does not keep a row for ever", function()
+			local h = harness()
+			h.d:start()
+			h.clock.t = 10000000
+			h.d:heard({ entry({ mac = B_MAC, address = B_IP, name = "B" }) }, {})
+			h.clock.t = 0
+			h.d:rows()
+			h.clock.advance(3 * 120 * 1000 + 1000)
+			assert.are.same({}, h.d:rows())
 		end)
 
 		it("stop() voids a GET / in flight and cancels the timers", function()

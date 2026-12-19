@@ -54,9 +54,10 @@ local SLOW_MS = 600000    -- then every 10 minutes (DF1)
 local FOLLOW_MS = { 10000, 30000, 60000, 120000, 300000 } -- the questions while offline, the last repeating (DF4)
 local HTTP_PORT = 80      -- a port when neither the record nor the owner gave one (section 2.1)
 local SUPPORTED_API = 1   -- writes stop for another api_ver until it is accepted (DF11)
+local READ_MS = 30000     -- a GET / that has not called back by then no longer blocks a follow (review m2)
 
 discovery.FAILS_OFFLINE, discovery.AGE_TTLS, discovery.MAX_ROWS = FAILS_OFFLINE, AGE_TTLS, MAX_ROWS
-discovery.START_MS, discovery.SLOW_MS, discovery.FOLLOW_MS = START_MS, SLOW_MS, FOLLOW_MS
+discovery.START_MS, discovery.SLOW_MS, discovery.FOLLOW_MS, discovery.READ_MS = START_MS, SLOW_MS, FOLLOW_MS, READ_MS
 
 -- The events (DF8, DF11, design section 6.3), as on_event's first argument.
 discovery.EVENTS = {
@@ -81,7 +82,7 @@ end
 
 local function integer(value)
 	local text = type(value) == "number" and tostring(value) or trim(value)
-	if type(text) ~= "string" or not text:find("^%d%d?%d?%d?$") then
+	if type(text) ~= "string" or #text > 5 or not text:find("^%d+$") then
 		return nil
 	end
 	return tonumber(text)
@@ -125,6 +126,7 @@ function discovery.thermostat(entry)
 	return {
 		mac = mac,
 		name = clean(entry.instance or "", NAME_LEN),
+		key = type(entry.key) == "string" and entry.key or tostring(entry.instance or ""):lower(), -- for goodbyes
 		model = clean(txt.model, TEXT_LEN),
 		brand = clean(txt.brand, TEXT_LEN),
 		kind = type(txt.type) == "string" and clean(txt.type, TEXT_LEN) or nil,
@@ -167,6 +169,9 @@ function discovery.new(opts)
 		token = 0,
 		timers = {},
 		follow_step = 0,
+		elsewhere = nil,     -- the pinned MAC last announced away from the pin and not followed (m5, T14)
+		need_poll = false,   -- after a move, no write before a good poll at the new address (m1)
+		stopped = false,     -- after stop(), nothing is scheduled or asked (m6)
 	}, D)
 end
 
@@ -212,6 +217,9 @@ end
 
 function D:schedule(slot, ms, fn)
 	self:cancel(slot)
+	if self.stopped then
+		return
+	end
 	local ok, timer = self:call("timer", ms, function()
 		self.timers[slot] = nil
 		fn()
@@ -230,6 +238,9 @@ function D:cancel(slot)
 end
 
 function D:ask(why)
+	if self.stopped then
+		return
+	end
 	local ok, sent = self:call("ask")
 	self:say("debug", "Discovery: question (%s)%s", why, (ok and sent ~= false) and "" or " not sent")
 end
@@ -241,7 +252,7 @@ function D:save()
 	local copy = nil
 	if p then
 		copy = { mac = p.mac, address = p.address, port = p.port, typed_port = p.typed_port, anchor = p.anchor,
-			model = p.model, api_ver = p.api_ver, firmware = p.firmware, accepted_api = p.accepted_api }
+			model = p.model, api_ver = p.api_ver, firmware = p.firmware, accepted_api = p.accepted_api, typed = p.typed }
 	end
 	self:call("save", copy)
 end
@@ -265,6 +276,7 @@ local function restore(t)
 		api_ver = integer(t.api_ver),
 		firmware = type(t.firmware) == "string" and clean(t.firmware, TEXT_LEN) or nil,
 		accepted_api = integer(t.accepted_api),
+		typed = t.typed == true or nil,
 	}
 end
 
@@ -290,7 +302,7 @@ end
 function D:confirm(address, port, model, api_ver, done)
 	self.token = self.token + 1
 	local token = self.token
-	self.reading = { token = token, address = address }
+	self.reading = { token = token, address = address, at = self:now() }
 	local ok = self:call("identity", address, port, function(obj, err)
 		if self.token ~= token then
 			return
@@ -387,7 +399,14 @@ end
 function D:expire()
 	local now = self:now()
 	local pinned = self:pin_mac()
+	local e = self.elsewhere
+	if e and (e.mac ~= pinned or now - math.min(e.seen_at, now) > AGE_TTLS * e.ttl * 1000) then
+		self.elsewhere = nil
+	end
 	for mac, row in pairs(self.found) do
+		if row.seen_at > now then
+			row.seen_at = now -- the clock went back: age from now
+		end
 		if mac ~= pinned and now - row.seen_at > AGE_TTLS * row.ttl * 1000 then
 			self.found[mac] = nil
 			self:say("debug", "Discovery: %s aged out", tail(mac))
@@ -419,17 +438,26 @@ function D:remember(rec)
 	return rec
 end
 
+-- A goodbye names an instance, not a MAC: it removes the one unpinned row of that instance; when several rows carry
+-- the same instance, none goes (they age out). The pinned row only notes it (T9).
 function D:goodbye(key)
 	local pinned = self:pin_mac()
+	local match, count = nil, 0
 	for mac, row in pairs(self.found) do
-		if row.name:lower() == key then
+		if row.key == key then
 			if mac == pinned then
 				row.goodbye_at = self:now()
 				self:say("info", "Discovery: the pinned thermostat %s said goodbye", tail(mac)) -- not offline (T9)
 			else
-				self.found[mac] = nil
+				match, count = mac, count + 1
 			end
 		end
+	end
+	if count == 1 then
+		self.found[match] = nil
+	end
+	if self.elsewhere and self.elsewhere.key == key then
+		self.elsewhere = nil
 	end
 end
 
@@ -438,9 +466,11 @@ local function age_text(ms)
 	return minutes < 1 and "under a minute ago" or (minutes .. " min ago")
 end
 
-function D:row_text(row)
+function D:row_text(row, apart)
 	local text = string.format("%s (%s) %s %s", row.name ~= "" and row.name or "?", row.model, row.address, tail(row.mac))
-	if row.mac == self:pin_mac() then
+	if apart then
+		text = text .. " announced here, not followed"
+	elseif row.mac == self:pin_mac() then
 		local idle = self:now() - row.seen_at
 		if row.goodbye_at or idle > AGE_TTLS * row.ttl * 1000 then
 			local ok, at = self:call("stamp", row.seen_at)
@@ -472,6 +502,9 @@ function D:rows()
 	local texts = {}
 	for i, row in ipairs(list) do
 		texts[i] = self:row_text(row)
+	end
+	if self.elsewhere then
+		texts[#texts + 1] = self:row_text(self.elsewhere, true)
 	end
 	return texts
 end
@@ -511,32 +544,43 @@ function D:heard(entries, gone)
 	self:changed()
 end
 
+-- The identity checks come before the list, so a full list cannot skip them (review M1).
 function D:hear(rec)
-	if not self:remember(rec) then
+	local p = self.pin
+	if not p or p.address == "" or not p.mac then
+		self:remember(rec) -- nothing pinned, polling stopped (DF6), or a typed address with no MAC to check
 		return
 	end
-	local p = self.pin
-	if not p or p.address == "" then
-		return -- nothing pinned, or polling and following stopped (DF6)
-	end
+	-- A typed host name cannot be compared with an announced address: the DF9 address checks are skipped (M3);
+	-- GET / at it and the name check still guard writes.
+	local by_ip = mdns.octets(p.address) ~= nil
 	if rec.mac ~= p.mac then
-		if p.mac and rec.address == p.address then
+		if by_ip and rec.address == p.address then
 			self:set_doubt(string.format("%s announced at %s", tail(rec.mac), rec.address)) -- T2
 		end
+		self:remember(rec)
 		return
 	end
-	self:versions(rec)
-	if rec.address == p.address and (p.typed_port or rec.port == p.port) then
+	if not by_ip or (rec.address == p.address and (p.typed_port or rec.port == p.port)) then
+		self:remember(rec)
+		self:versions(rec)
 		self.home_offline = self.offline
 		if self.doubt and self.confirmed == p.address then
 			self:clear_doubt(p.address)
 		end
 		return
 	end
+	-- Away from the pin: the pinned row stays as it was (m5); the sighting is listed apart for a new pick (T14).
+	rec.seen_at = self:now()
+	self.elsewhere = rec
 	if not self.offline then
-		self:set_doubt(string.format("the picked thermostat announced at %s port %d", rec.address, rec.port)) -- DF9
+		-- Polls answer: identity in doubt, nothing moves (DF9; DF4 follows only offline, review B1).
+		self:set_doubt(string.format("the picked thermostat announced at %s port %d", rec.address, rec.port))
+	elseif p.typed then
+		self:say("info", "Discovery: %s announced at %s; the typed address stays (DF6)", tail(p.mac), rec.address)
+	else
+		self:follow(rec)
 	end
-	self:follow(rec)
 end
 
 function D:versions(rec)
@@ -568,7 +612,8 @@ function D:follow(rec)
 			tail(p.mac), rec.address, p.anchor)
 		return
 	end
-	if self.reading then
+	local r, now = self.reading, self:now()
+	if r and now >= r.at and now - r.at < READ_MS then
 		return -- one read at a time; the next announcement or question tries again
 	end
 	local port = p.typed_port or rec.port
@@ -583,7 +628,9 @@ function D:follow(rec)
 		local was = p.address
 		p.address, p.port, p.anchor = rec.address, rec.port, rec.address
 		self.confirmed, self.fails, self.offline, self.api_changed = rec.address, 0, false, false
-		self.doubt = nil
+		self.doubt, self.need_poll, self.elsewhere = nil, true, nil
+		self:remember(rec)
+		self:versions(rec)
 		self.note = string.format("address changed from %s to %s", was, rec.address)
 		self:cancel("follow")
 		self:say("info", "Discovery: %s", self.note)
@@ -608,6 +655,7 @@ function D:poll_result(ok, info)
 			self:set_doubt(string.format("the name changed from \"%s\" to \"%s\"", self.poll_name, name))
 		end
 		self.poll_name = name or self.poll_name
+		self.need_poll = false
 	else
 		self.fails = self.fails + 1
 		if info == "api_changed" then
@@ -642,6 +690,9 @@ function D:find_row(choice)
 	end
 	if type(choice) ~= "string" then
 		return nil
+	end
+	if self.elsewhere and self:row_text(self.elsewhere, true) == choice then
+		return self.elsewhere -- the pinned MAC where it is announced now (T14)
 	end
 	-- The row as shown; else, when it was renamed since, the one row with that MAC tail (T3).
 	local by_tail, count = nil, 0
@@ -680,7 +731,8 @@ function D:pick(choice, done)
 			accepted_api = same and old.accepted_api or nil,
 		}
 		self.confirmed, self.doubt, self.fails, self.offline, self.api_changed = row.address, nil, 0, false, false
-		self.poll_name, self.note = nil, nil
+		self.poll_name, self.note, self.need_poll, self.elsewhere = nil, nil, false, nil
+		self.found[row.mac] = row
 		self:cancel("follow")
 		self:save()
 		self:check_siblings()
@@ -719,7 +771,8 @@ function D:typed(address, port)
 		p = { port = HTTP_PORT }
 		self.pin = p
 	end
-	p.address, p.typed_port, p.anchor = address, typed_port, address
+	p.address, p.typed_port, p.anchor, p.typed = address, typed_port, address, true
+	self.need_poll = false
 	self.confirmed, self.doubt, self.fails, self.offline, self.poll_name = nil, nil, 0, false, nil
 	self:cancel("follow")
 	self:say("info", "Discovery: address typed: %s", address)
@@ -759,6 +812,8 @@ function D:writes_allowed()
 		return false, "offline"
 	elseif self.confirmed ~= p.address then
 		return false, "not confirmed at " .. p.address
+	elseif self.need_poll then
+		return false, "waiting for a poll at " .. p.address
 	elseif p.api_ver and p.api_ver ~= SUPPORTED_API and p.accepted_api ~= p.api_ver then
 		return false, string.format("API version %d: writes stop until it is accepted", p.api_ver)
 	end
@@ -780,10 +835,10 @@ function D:status()
 		return "offline: looking for it on the network"
 	end
 	local ok, why = self:writes_allowed()
-	if not ok then
+	if not ok and not (self.need_poll and why == "waiting for a poll at " .. p.address and self.note) then
 		return why
 	end
-	return self.note or "online"
+	return self.note or "online" -- DF8: an address change shows until something more pressing
 end
 
 function D:info()
@@ -799,6 +854,7 @@ function D:info()
 end
 
 function D:stop()
+	self.stopped = true
 	self.token = self.token + 1
 	self.reading = nil
 	for slot in pairs(self.timers) do

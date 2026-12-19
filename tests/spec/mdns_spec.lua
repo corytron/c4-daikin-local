@@ -30,6 +30,7 @@ describe("dk.mdns", function()
 			assert.are.equal(1, #list)
 			local e = list[1]
 			assert.are.equal("Thermostat A", e.instance)
+			assert.are.equal("thermostat a", e.key)
 			assert.are.equal("10.0.2.180", e.address)
 			assert.are.equal(80, e.port)
 			assert.are.equal(120, e.ttl)
@@ -62,6 +63,7 @@ describe("dk.mdns", function()
 		it("cleans the instance label: no comma, no control byte (DF5)", function()
 			local list = mdns.parse(P.thermostat({ instance = "Hall,\1\127x" }))
 			assert.are.equal("Hall???x", list[1].instance)
+			assert.are.equal("hall,\1\127x", list[1].key) -- the record's own key, for its goodbye (m4)
 		end)
 
 		it("follows compression pointers to the SRV target and the A record", function()
@@ -139,14 +141,33 @@ describe("dk.mdns", function()
 			end
 		end)
 
-		it("refuses a pointer loop, a pointer into the header and a pointer past the end", function()
-			local looped = P.packet({ P.rr(P.pointer(12), 16, 120, P.txt(P.TXT)) })
-			local ok, list = pcall(mdns.parse, looped)
-			assert.is_true(ok)
-			assert.are.same({}, list)
-			for _, at in ipairs({ 2, 4000 }) do
-				list = mdns.parse(P.packet({ P.rr(P.pointer(at), 16, 120, P.txt(P.TXT)) }))
-				assert.are.same({}, list)
+		-- The thermostat's full layout with the A record's owner made by make_owner(a_at, host_at): the wire offsets
+		-- of that owner and of the SRV target. A good pointer there gives the thermostat, so an empty list below is
+		-- the bad pointer's doing (m7).
+		local function with_a_owner(make_owner)
+			local service = P.name("_http", "_tcp", "local")
+			local instance = P.name("Thermostat A", "_http", "_tcp", "local")
+			local host = P.name("tstat", "local")
+			local answers = { P.rr(service, 12, 4500, instance), P.rr(instance, 33, 120, P.srv(80, host)),
+				P.rr(instance, 16, 120, P.txt(P.TXT)) }
+			local a_at = 12 + #table.concat(answers)
+			local host_at = 12 + #answers[1] + #instance + 10 + 6
+			return P.packet(answers, { P.rr(make_owner(a_at, host_at), 1, 120, P.a(10, 0, 2, 180)) })
+		end
+
+		it("m7: refuses a pointer loop, a pointer into the header and one past the end, where a good one reads", function()
+			local good = mdns.parse(with_a_owner(function(_, host_at) return P.pointer(host_at) end))
+			assert.are.equal(1, #good)
+			local bad = {
+				function(a_at) return P.pointer(a_at) end,                          -- itself
+				function(a_at) return string.char(1) .. "x" .. P.pointer(a_at) end, -- a label, then back to itself
+				function() return P.pointer(2) end,                                 -- into the header
+				function() return P.pointer(4000) end,                              -- past the end
+			}
+			for i, make in ipairs(bad) do
+				local ok, list = pcall(mdns.parse, with_a_owner(make))
+				assert.is_true(ok, i)
+				assert.are.same({}, list, i)
 			end
 		end)
 
@@ -336,6 +357,60 @@ describe("dk.mdns", function()
 			l:received(6100, 5353, P.thermostat())
 			assert.are.equal(1, #heard)
 			assert.are.equal("00:00:5E:00:53:D1", heard[1].list[1].txt.mac)
+		end)
+
+		it("M2: a datagram flood does not hide the pinned thermostat, slice after slice", function()
+			local l = listener()
+			l:ask()
+			pin = "00:00:5E:00:53:D1"
+			local got = 0
+			for _ = 1, 30 do
+				for _ = 1, mdns.SLICE_DATAGRAMS + 50 do
+					l:received(6100, 5353, P.packet({}))
+				end
+				heard = {}
+				l:received(6100, 5353, P.thermostat())
+				got = got + #heard
+				clock.advance(mdns.SLICE_MS)
+			end
+			assert.are.equal(30, got)
+		end)
+
+		it("M2: a byte flood does not hide it either, and other thermostats stay dropped", function()
+			local l = listener()
+			l:ask()
+			pin = "00005e0053d1"
+			local big = P.packet({}) .. string.rep("\0", 8900)
+			for _ = 1, 20 do
+				l:received(6100, 5353, big)
+			end
+			local other = P.thermostat({ instance = "Thermostat B", address = { 10, 0, 2, 181 },
+				txt = { "model=ONETOUCH", "brand=DK", "api_ver=1", "mac=00:00:5e:00:53:d2" } })
+			assert.are.equal("dropped", l:received(6100, 5353, other))
+			assert.are.equal("answer", l:received(6100, 5353, P.thermostat({ txt = { "model=ONETOUCH", "brand=DK",
+				"api_ver=1", "mac=00-00-5e-00-53-D1" } })))
+		end)
+
+		it("M2: datagrams of the pinned MAC have a budget of their own past the slice's", function()
+			local l = listener()
+			l:ask()
+			pin = "00:00:5E:00:53:D1"
+			for _ = 1, mdns.SLICE_DATAGRAMS do
+				l:received(6100, 5353, P.packet({}))
+			end
+			for _ = 1, mdns.PINNED_DATAGRAMS do
+				assert.are.equal("answer", l:received(6100, 5353, P.thermostat()))
+			end
+			assert.are.equal("dropped", l:received(6100, 5353, P.thermostat()))
+		end)
+
+		it("m6: ask() after stop() does not reopen the binding", function()
+			local l = listener()
+			l:ask()
+			l:stop()
+			clock.advance(mdns.ASK_FLOOR_MS)
+			assert.are.same({ false, "stopped" }, { l:ask() })
+			assert.are.equal(1, opened)
 		end)
 
 		it("stop() cancels the repeat and closes the binding", function()

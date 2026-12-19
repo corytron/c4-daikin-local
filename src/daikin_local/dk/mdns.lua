@@ -50,6 +50,11 @@ local SLICE_BYTES = 131072  -- bytes parsed in one slice
 local SLICE_PARSE_MS = 250  -- now() spent parsing in one slice
 local MAX_FOUND = 32        -- thermostat answers of other MACs handed on in one slice
 local MAX_PINNED = 4        -- answers of the pinned MAC handed on in one slice, beside those
+-- Past the slice's budgets, a datagram whose bytes hold the pinned MAC (in one of mac12's spellings, any case) is
+-- still parsed, up to PINNED_DATAGRAMS a slice, so a flood cannot hide the pinned thermostat (DF5, review M2). The
+-- search for the MAC is bounded too: SCAN_BYTES a slice, past which the flood is dropped unread.
+local PINNED_DATAGRAMS = 8
+local SCAN_BYTES = 2097152
 local REPEAT_MS = 1000      -- the question goes out a second time this long after the first
 local ASK_FLOOR_MS = 5000   -- no question sooner than this after the last one
 
@@ -60,6 +65,7 @@ mdns.MAX_VALUE, mdns.MAX_GONE, mdns.MIN_TTL, mdns.MAX_TTL = MAX_VALUE, MAX_GONE,
 mdns.SLICE_MS, mdns.SLICE_DATAGRAMS, mdns.SLICE_BYTES, mdns.SLICE_PARSE_MS = SLICE_MS, SLICE_DATAGRAMS, SLICE_BYTES,
 	SLICE_PARSE_MS
 mdns.MAX_FOUND, mdns.MAX_PINNED, mdns.REPEAT_MS, mdns.ASK_FLOOR_MS = MAX_FOUND, MAX_PINNED, REPEAT_MS, ASK_FLOOR_MS
+mdns.PINNED_DATAGRAMS, mdns.SCAN_BYTES = PINNED_DATAGRAMS, SCAN_BYTES
 
 -- The question ---------------------------------------------------------------------------------------------------
 
@@ -336,7 +342,7 @@ local function parse_datagram(datagram)
 	local budget = { left = MAX_RECORDS, octets = MAX_NAME_OCTETS }
 	local txts, srvs, addrs, gone_seen = {}, {}, {}, {}
 	local function goodbye(labels)
-		local key = clean(labels[1], MAX_INSTANCE):lower()
+		local key = labels[1]:lower()
 		if #gone < MAX_GONE and not gone_seen[key] then
 			gone_seen[key] = true
 			gone[#gone + 1] = key
@@ -411,6 +417,7 @@ local function parse_datagram(datagram)
 			seen[txt.key] = true
 			found[#found + 1] = {
 				instance = clean(txt.instance, MAX_INSTANCE),
+				key = txt.instance:lower(), -- as a goodbye names it
 				address = address,
 				port = srv.port,
 				ttl = math.min(srv.ttl, txt.ttl),
@@ -422,11 +429,12 @@ local function parse_datagram(datagram)
 end
 
 -- mdns.parse(datagram) -> list, why, gone. list: every `_http._tcp` instance the datagram describes completely, in
--- the order of their TXT records: { instance (cleaned, at most 63), address, port, ttl (seconds, MIN_TTL..MAX_TTL),
+-- the order of their TXT records: { instance (cleaned, at most 63), key (the label in lower case, not cleaned: what a
+-- goodbye names), address, port, ttl (seconds, MIN_TTL..MAX_TTL),
 -- txt = { model, brand, type, mac, api_ver, firmware: raw strings of at most MAX_VALUE octets, or true for a key
 -- without "=" } }. Which of them are thermostats is the caller's rule (DF1). why: nil for a well-formed response, or
 -- "type", "short", "large", "query", "opcode", "rcode", "name", "malformed", "records", "error". gone: the instance
--- keys (cleaned, lower case) a goodbye withdrew, at most MAX_GONE. Never raises.
+-- keys (the instance label in lower case, not cleaned) a goodbye withdrew, at most MAX_GONE. Never raises.
 function mdns.parse(datagram)
 	local ok, found, why, gone = pcall(parse_datagram, datagram)
 	if not ok then
@@ -585,6 +593,9 @@ end
 -- comes up). Refused ("floor") sooner than ASK_FLOOR_MS after the last ask, "open" when the binding will not open,
 -- "send" when the first send failed.
 function Listener:ask()
+	if self.stopped then
+		return false, "stopped"
+	end
 	local now = self:clock()
 	if now and self.asked_at and now >= self.asked_at and now - self.asked_at < ASK_FLOOR_MS then
 		return false, "floor"
@@ -616,7 +627,7 @@ function Listener:current_slice()
 	local now = self:clock()
 	local s = self.slice
 	if s == nil or now == nil or s.start == nil or now < s.start or now - s.start >= SLICE_MS then
-		s = { start = now, parsed = 0, bytes = 0, spent = 0, own = 0, other = 0, exhausted = nil }
+		s = { start = now, parsed = 0, bytes = 0, spent = 0, own = 0, other = 0, exhausted = nil, pinned = 0, scanned = 0 }
 		self.slice = s
 	end
 	return s
@@ -654,11 +665,15 @@ function Listener:received(_binding, _port, data, _from)
 	local s = self:current_slice()
 	local over = spent(s, size)
 	if over then
-		tally.dropped = tally.dropped + 1
 		if not s.exhausted then
 			s.exhausted = over
 			self:say("debug", "mDNS: this slice's %s budget is spent; the rest of its datagrams are dropped", over)
 		end
+		if self:carries_pin(s, data, size) then
+			s.pinned = s.pinned + 1
+			return self:take(s, data)
+		end
+		tally.dropped = tally.dropped + 1
 		return "dropped"
 	end
 	s.parsed = s.parsed + 1
@@ -670,6 +685,23 @@ function Listener:received(_binding, _port, data, _from)
 		s.spent = s.spent + (ended - started)
 	end
 	return made
+end
+
+-- Does a datagram past the slice's budgets hold the pinned MAC (M2)? Within PINNED_DATAGRAMS and SCAN_BYTES only.
+function Listener:carries_pin(s, data, size)
+	if size == 0 or s.pinned >= PINNED_DATAGRAMS or s.scanned + size > SCAN_BYTES then
+		return false
+	end
+	local ok, pin = self:call("pin")
+	pin = ok and mac12(pin) or nil
+	if not pin then
+		return false
+	end
+	s.scanned = s.scanned + size
+	local text = data:lower()
+	local pairs6 = { pin:match("^(..)(..)(..)(..)(..)(..)$") }
+	return text:find(pin, 1, true) ~= nil or text:find(table.concat(pairs6, ":"), 1, true) ~= nil
+		or text:find(table.concat(pairs6, "-"), 1, true) ~= nil
 end
 
 -- One datagram within the budget: the accepted entries that find a place, and the goodbyes, to on_heard.
@@ -713,8 +745,9 @@ function Listener:take(s, data)
 	return "other"
 end
 
--- stop(): OnDriverDestroyed. Cancels the repeat and closes the binding.
+-- stop(): OnDriverDestroyed. Cancels the repeat and closes the binding; a later ask() is refused (m6).
 function Listener:stop()
+	self.stopped = true
 	if self.again ~= nil then
 		local timer = self.again
 		pcall(function() timer:Cancel() end)
