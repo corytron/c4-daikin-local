@@ -434,6 +434,42 @@ At the first poll after a start on lagged state, all 60,000 trials, in trials:
 
 Not built: I11's count starting again on new limits or a new delta (no world changes them yet), `limits_f`. The wide profile's breaks with a write lag above `G` stand as §8.5's Q3.
 
+### 8.8 Stage A closed, stage B first run (2026-12-19, #15)
+
+**Stage A.** Both models carry the answers of §8.7 (U1 to U8; `origin` is `both`). Parity holds on the CPU for the three forms of the fresh-start rule and on the GPU for `both`. Two faults of the simulation itself were found and fixed: the state that moves between the GPU and the host could hand back the wrong tensor (a memo keyed by an identity that was reused), and a graph run did not copy back the sensor manager's state. The runs of §8.6 and §8.7 were made before the first fix and were not repeated; the tables below are from the fixed code.
+
+**Stage B, what is built.** Design §5.2 in a reference and a port, each written on its own (`report`, `occupancy`, `unavailable`, `tick`, `average`, `start`, the configuration, what persists). Sensor draws: `resend`, `bad_value`, `wrong_scale`, `drift_death`, `flap`, sensor state across restarts, stale occupancy, `zero_weights`. The judge: I13 and the sensor half of I12. The five sensor mutations. Parity with the sensors on: CPU 93 trials of 4 h (29,509 events) and 62 of 3 h, GPU 31 of 1 h, no difference. 30 of 30 mutations trip their check. The suite passes (12 tests, 235 to 284 s).
+
+Not built: the draws `low_noise`, `quantized`, `register`, `closed_room`, `window`, `feels_like`, cloud loss for days, `pet`, `blind`, `flap_occ`; the events "slot stale" and "too few sensors" in the trace; more than one preset. The reference has no sensor world of its own: it replays the port's deliveries, so parity checks the two managers on the same input, not two worlds.
+
+**The clean run with the sensors on**, 60,000 trials of 24 h, `origin` `both`, trials with at least one break:
+
+| | measured (41,931) | measured without `persist_lag` (35,725) | wide (18,069) | plain (702) |
+|---|--:|--:|--:|--:|
+| I1, I3, I4, I8, I12, I14 | 0 | 0 | 0 | 0 |
+| I2 | 25 | 5 | 77 | 0 |
+| I5 | 37 | 17 | 56 | 0 |
+| I6 | 178 | 61 | 252 | 0 |
+| I7 | 10 | 0 | 361 | 0 |
+| I9 | 596 | 96 | 489 | 0 |
+| I10 | 78 | 47 | 23 | 0 |
+| I11 | 0 | 0 | 2 | 0 |
+| I13 | 287 | 250 | 121 | 1 |
+
+Counted apart on the measured thermostat: 283 trials with a race inside one poll interval (`c4_race`), the fresh start's outcomes under `persist_lag` ("origin unknown" right 92, wrong 48; "manual change" right 1,176, wrong 10), `drift` 0.
+
+**I13, traced** (the coordinator's replays of three trials with the sensor judge's view printed; the first run's own trace showed only the engine). V1 and V2 were each seen in a trial; V3 follows from the rule's text and was not separated from V2 in a trace. The one break in a plain trial is not traced.
+
+| # | Finding | Breaks | Design §5.2 now |
+|---|---|---|---|
+| V1 | After a stall the engine's clock is behind real time by what it did not count, and the sensors' ages were measured on that clock: a slot stayed occupied longer than `S` (seen: 1,850 s in real time, 1,530 s on the engine's clock), and a reading's age is on the same clock | I13 under `stall` (131 of the 250 without `persist_lag`) | `gap`: the uncounted part of a gap is added to every slot's ages, and the sources are asked |
+| V2 | The thermostat's lowest and highest reading since a slot's last change were not persisted, so after a restart a dead sensor whose value is re-sent came back into the average until the thermostat had moved by `Ds` again (seen: back in at the restart, 7.5 h after its last change) | I13 in trials with no world | They are persisted with the slot |
+| V3 | A dead sensor whose value is re-sent, in a house whose thermostat reading does not move by `Ds`: nothing tells it from a steady room, and the judge counted it at `Ts` | I13 | The judge: I13 counts it only once the reading has moved by `Ds` |
+
+The answers to the nine places §5.2 was open (design, the same pull request): `tick` runs before `average`; the thermostat's reading is that of the last processed poll; the outlier test uses one set for every slot; ages at a start are counted from the save; a negative age is unknown. With the stuck exclusion off, which is the default, a dead sensor behind a source that keeps re-sending its last value stays in the average for good: that is §5.1's choice (flag, do not exclude), and whether the default should be on is a question for the study's `safeguards` sweep and G1.
+
+Not traced yet: I10 (47 trials on the measured thermostat without `persist_lag`, most under `auto_targets`), I9 and I6 under `refuse_writes`.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
