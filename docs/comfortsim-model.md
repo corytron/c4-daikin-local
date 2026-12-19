@@ -470,6 +470,36 @@ The answers to the nine places §5.2 was open (design, the same pull request): `
 
 Not traced yet: I10 (47 trials on the measured thermostat without `persist_lag`, most under `auto_targets`), I9 and I6 under `refuse_writes`.
 
+### 8.9 Stage B second run (2026-12-19, #15)
+
+Both models rebuilt on §8.8's answers: `gap`, the persisted range, I13 as restated, and the counter `resend_kept`. Two new mutations (the gap not applied, the range not persisted); 32 of 32 trip. Parity after the last judge fix: CPU 66 trials of 3 h (14,862 events), GPU 31 of 1 h, no difference. The suite passes (12 tests, 219 s).
+
+60,000 trials of 24 h, `origin` `both`, sensors on, trials with at least one break:
+
+| | measured (41,931) | measured without `persist_lag` (35,725) | wide (18,069) | plain (702) |
+|---|--:|--:|--:|--:|
+| I1, I3, I4, I8, I12, I14 | 0 | 0 | 0 | 0 |
+| I2 | 25 | 5 | 79 | 0 |
+| I5 | 37 | 17 | 57 | 0 |
+| I6 | 164 | 49 | 247 | 0 |
+| I7 | 10 | 0 | 361 | 0 |
+| I9 | 572 | 75 | 481 | 0 |
+| I10 | 78 | 47 | 23 | 0 |
+| I11 | 0 | 0 | 2 | 0 |
+| I13 | 127 | 109 | 54 | 0 |
+| `resend_kept` (not a break) | 450 | 379 | 205 | 0 |
+
+I13 without `persist_lag` fell from 250 to 109, 97 of them under `stall`. The traces now print every poll with each slot's state on the engine's clock and in real time; the coordinator read them, and replayed one trial in full for W2.
+
+| # | Finding | Breaks | Design now |
+|---|---|---|---|
+| W1 | A message that waited through a stall is processed after `gap` has aged the slots, and counted as new: a dead sensor's last report 5,350 s old, an occupancy report 19,760 s old | I13 under `stall` (97) | §5.2 `gap`: until the next tick a report or occupancy message is recorded as of `now - lost`; the sources are asked at that tick |
+| W2 | A press in auto that pushes the other setpoint moves the two by different amounts (cool three steps, heat two), so the targets ended 3 °F apart with `delta` at 3.6 °F, and stayed so until the next send, which was the one a restart makes: the restart then moved a target | I10 (47, most under `auto_targets`) | §4.4 step 3: a manual change sets `last_moved` and, in auto, restores the gap in the targets at that poll, with no write |
+| W3 | A write in flight landed, and another writer moved one setpoint within the same poll interval: the smallest total difference chose the values held before the write, so the driver's own change of the other setpoint was read as a manual change | I6, I9 under `refuse_writes` (one trial traced) | §4.4 step 3: the base is the candidate that differs on the fewest setpoints, then the smallest difference |
+| W4 | The judge moved a whole-°F target on a wall change whose net was zero | I6, I9 (one trial traced) | A fault of the judge, fixed in the models |
+
+Not built yet: the remaining sensor draws and trace events of §8.8, and a sensor world of the reference's own.
+
 ## 9. Revision 2 (design §4, #15)
 
 The edge-case research ([`design.md`](design.md) §1.1, §11) and the first runs (§8) added rules to the engine and cases to the world. The engine rules are exact text now: design §4.1 to §4.5 are revision 2. The models follow in two stages, each with parity, its mutations and a clean run per profile before the next starts:
