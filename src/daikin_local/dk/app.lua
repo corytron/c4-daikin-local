@@ -29,7 +29,9 @@
 --   env.ui                         what the proxy shows, one method each, all idempotent; temperatures in cC:
 --                                  temperature(cC or nil), setpoints(heat_cC, cool_cC), mode(m), modes(list),
 --                                  state(s), fan(f), humidity(h or nil), online(bool),
---                                  limits(hmin, hmax, cmin, cmax), delta(cC), units(0 or 1), message(text or nil)
+--                                  limits(hmin, hmax, cmin, cmax), delta(cC), units(0 or 1), message(text or nil),
+--                                  averaging(bool) (optional: called at start and whenever averaging changes).
+--                                  No setpoints are sent before the engine has targets (a new install's first poll)
 --   Optional additions (local/app-interface-changes.md):
 --   env.new_transport()            -> another dk.transport-like object, for discovery's GET / at an address that
 --                                  is not the polled one (a pick, a follow); without it such a read fails
@@ -41,24 +43,33 @@
 --   core:start()                   late init: restore, start discovery and the client. Call property_changed for
 --                                  every property first, the read-only mirror ones included (Heat Target, Cool
 --                                  Target, Override Held): they are the mirror of section 4.4 start
---   core:stop()                    driver destroyed or updated: save, stop timers
---   core:user_target(heat_cC or nil, cool_cC or nil)   a change from Navigator or programming; nil keeps it
+--   core:stop()                    driver destroyed or updated: save, stop timers; immediate. start() may follow
+--   core:remove()                  removal from the project (E12): one write back to the person's targets, then
+--                                  stop when it is answered or after 5 s, whichever is first (best effort)
+--   core:user_target(heat_cC or nil, cool_cC or nil)   a change from Navigator or programming; nil keeps it.
+--                                  Refused (logged) until the engine has processed a poll: no targets yet
 --   core:set_mode(m)               m: the API's mode, 0 off, 1 heat, 2 cool, 3 auto, 4 emergency heat
---   core:set_fan(f)                0 auto, 1 on, 2 circulate (logged and shown; see "Not built" below)
---   core:sensor_report(slot, value, scale)   scale "C", "F" or "F10" (tenths of °F); converted to cC (SG3)
---   core:sensor_occupancy(slot, bool), core:sensor_unavailable(slot)
+--   core:set_fan(f)                0 auto, 1 on, 2 circulate: refused (see "Not built" below); ui.fan(current) is
+--                                  sent again at once so Navigator snaps back
+--   core:sensor_report(slot, value, scale, info)   scale "C", "F" or "F10" (tenths of °F); converted to cC (SG3).
+--                                  info is reserved, optional and ignored: { last_known = bool, timestamp = seconds }
+--   core:sensor_occupancy(slot, bool)
+--   core:sensor_unavailable(slot, why)   why optional: "source missing", "own device", "unbound", "unavailable";
+--                                  "source missing" fires "Sensor Source Missing", at most once per slot per hour
 --   core:property_changed(name, value)       every input property of section 6.3 (names: app.NAMES)
 --   core:command(name, params)     the commands of section 6.3 (app.NAMES.commands); params.Slot for a slot
 --   core:mdns_datagram(data)       bytes heard on the multicast binding
 --   core:refresh_ui()              the proxy asked for everything again
 --
--- Removal (E12): call core:command("Return To My Targets") on removal from the project, before stop(); the write
--- is best effort. Not built (owner, 2026-12-19): presets, schedule and hold (section 6.2); one sensor set, "all".
+-- Writes: the client asks again, as each write leaves its queue, whether writes are allowed (dk.client may_write),
+-- so a write waiting when identity falls in doubt or another thermostat is picked never goes out (DF9, E7).
+-- Not built (owner, 2026-12-19): presets, schedule and hold (section 6.2); one sensor set, "all".
 -- Not built: fan writes. dk.client's /control body carries no fan key and the engine owns every write, so
 -- set_fan is logged and refused (local/app-build-notes.md).
 
 local sensors = require("dk.sensors")
 local client = require("dk.client")
+local discovery = require("dk.discovery")
 local status = require("dk.app_status")
 local app_start = require("dk.app_start")
 
@@ -224,7 +235,7 @@ end
 -- A send to the client: only while discovery allows writes (DF9, DF7, DF11).
 function App:dispatch(send)
 	local t = self.t
-	local allowed, why = self.disc:writes_allowed()
+	local allowed, why = self:may_write()
 	if not allowed then
 		self:log("error", "a send while writes are stopped (%s): not sent", tostring(why))
 		self.engine:write_failed(t)
@@ -243,7 +254,17 @@ function App:dispatch(send)
 		return
 	end
 	self.last_write = text .. ": sent"
+	self.last_seq = seq
 	self:log("info", "write %s", text)
+end
+
+-- Whether a write may go out now: discovery allows it (DF9, DF7, DF11) and, after a different pick, the engine
+-- has read the new unit (E7). The client asks this again as each write leaves its queue.
+function App:may_write()
+	if self.hold_writes then
+		return false, "a new thermostat: waiting for its first poll"
+	end
+	return self.disc:writes_allowed()
 end
 
 -- The client ------------------------------------------------------------------------------------------------------
@@ -263,19 +284,26 @@ function App:on_poll(poll)
 	self.disc:poll_result(true, poll)
 	self:settings_seen(poll)
 	self.poll = poll
-	self.sensors:tick(t, poll.tstat)
-	local tavg = self.sensors:average(t, self.preset, poll.tstat)
+	local allowed, why = self.disc:writes_allowed()
+	-- §5.2 tick: the reading of a poll the engine processes, none from one it does not.
+	local tstat = allowed and poll.tstat or nil
+	self.sensors:tick(t, tstat)
+	local tavg = self.sensors:average(t, self.preset, tstat)
 	self.tavg = tavg
 	self:drain()
-	local allowed, why = self.disc:writes_allowed()
 	if not allowed then
 		-- Read only: the unit answering may not be ours, so its setpoints are not the engine's (DF9).
 		self:log("debug", "poll not used by the engine: %s", tostring(why))
 		self.engine:bad_poll()
 		self.tstat = nil
+		self:reconfirm(t, why)
 		return
 	end
 	self.tstat = poll.tstat
+	self.processed, self.hold_writes = true, false
+	if (self.engine.fails or 0) == 0 then
+		self.refusal = nil
+	end
 	self:out(self.engine:poll(t, poll.mode, poll.heat, poll.cool, poll.tstat, poll.limits, poll.delta, poll.units,
 		tavg))
 end
@@ -289,6 +317,25 @@ function App:on_bad_poll(reason, kind)
 	end
 	self:out(self.engine:bad_poll(t))
 	self.tstat = nil
+end
+
+-- DF2, DF9: a GET / that failed (the thermostat was down at load) is asked again on a good poll, at most once per
+-- poll interval, so writes do not stay off for good.
+function App:reconfirm(t, why)
+	if type(why) ~= "string" or not why:find("^not confirmed") then
+		return
+	end
+	local r = self.disc.reading -- read-only: a GET / in flight (discovery gives it up after READ_MS)
+	local ok, now = pcall(self.env.now)
+	if r and not (ok and finite(now) and now * 1000 - r.at >= discovery.READ_MS) then
+		return
+	end
+	if self.reconfirm_at and t - self.reconfirm_at < self.interval then
+		return
+	end
+	self.reconfirm_at = t
+	self:log("info", "the thermostat answers polls: its identity is read again")
+	self.disc:confirm_pinned("poll")
 end
 
 function App:on_online(online)
@@ -305,8 +352,12 @@ function App:on_online(online)
 end
 
 -- Answers to writes go to the engine only when `latest` (#51; section 4.4 "The client").
-function App:on_write(result, reason, _seq, latest)
+function App:on_write(result, reason, seq, latest)
 	local t = self:clock()
+	if self.remove_seq ~= nil and seq == self.remove_seq then
+		self.remove_seq = nil
+		self:timer(0, function() self:_stop() end, "remove") -- E12: answered; stop outside the client's callback
+	end
 	if result == "ok" then
 		self.last_write = (self.last_write or ""):gsub(": .*$", "") .. ": accepted"
 	else
@@ -318,6 +369,7 @@ function App:on_write(result, reason, _seq, latest)
 		return
 	end
 	if result == "ok" then
+		self.refusal = nil
 		self:out(self.engine.write_ok())
 	elseif result == "refused" then
 		self.refusal = reason
@@ -343,7 +395,10 @@ function App:sync_target()
 			self.running = true
 			self.client:start()
 		elseif address then
-			self.client:poll_now()
+			-- A new address: what is in flight or waiting was for the old one. stop() drops a late answer (a poll of
+			-- the old unit must not pass for the new one's first, E7, DF4) and the waiting write; start() reads first.
+			self.client:stop()
+			self.client:start()
 		elseif self.running then
 			self.running = false
 			self.client:stop()
@@ -449,7 +504,8 @@ local SCALES = {
 	F10 = function(v) return (v / 10 - 32) * 500 / 9 end,
 }
 
-function App:_sensor_report(slot, value, scale)
+-- `_info` is reserved ({ last_known = bool, timestamp = seconds }) and not used yet.
+function App:_sensor_report(slot, value, scale, _info)
 	local t = self:clock()
 	local conv = SCALES[scale]
 	local x = tonumber(value)
@@ -470,18 +526,31 @@ function App:_sensor_occupancy(slot, occupied)
 	self.sensors:occupancy(self:clock(), slot, occupied and true or false)
 end
 
-function App:_sensor_unavailable(slot)
-	self.sensors:unavailable(self:clock(), slot)
+-- why: nil, "source missing", "own device", "unbound" or "unavailable". "source missing" also fires the event of
+-- section 6.3, at most once per slot per hour.
+function App:_sensor_unavailable(slot, why)
+	local t = self:clock()
+	self.sensors:unavailable(t, slot)
 	self:drain()
+	if why == "source missing" then
+		local last = self.missing_at[slot]
+		if last == nil or t - last >= 3600 then
+			self.missing_at[slot] = t
+			self.status:event(EV.missing)
+		end
+		self:log("warn", "slot %s: the sensor's source is missing", tostring(slot))
+	elseif why ~= nil then
+		self:log("info", "slot %s unavailable: %s", tostring(slot), tostring(why))
+	end
 end
 
 -- The tick: every poll interval, whether or not the thermostat answers (section 5.2 tick, E9).
 function App:tick()
+	self:arm_tick() -- first: an error below must not stop the tick
 	local t = self:clock()
 	self.sensors:tick(t, self.tstat)
 	self.sensors:rejoin_asks(t)
 	self:drain()
-	self:arm_tick()
 end
 
 function App:arm_tick()
@@ -501,7 +570,7 @@ function app.new(env)
 	local self = setmetatable({
 		env = env, t = 0, tf = 0, real = nil, interval = client.DEFAULTS.interval,
 		ecfg = {}, scfg = {}, weights = {}, excluded = {}, preset = { set = "all", rule = "none" },
-		props = {}, notes = {}, averaging = true, force_tstat = false,
+		props = {}, notes = {}, missing_at = {}, averaging = true, force_tstat = false,
 	}, App)
 	for i, key in ipairs(NOTE_ORDER) do
 		self.notes[i] = { key = key }

@@ -20,6 +20,7 @@ local NAMES = status.NAMES
 local HOUR = 3600       -- section 4.3: saved when a field changes and at least hourly
 local SAVE_RETRY = 60   -- a failed save is tried again at most this often
 local MIN_INTERVAL = 5  -- the poll interval property's floor (section 9: 30 s is the cadence)
+local REMOVE_WAIT = 5   -- removal: the most it waits for the return write's answer (settle 2 s and a request)
 
 local function finite(x)
 	return type(x) == "number" and x == x and x ~= math.huge and x ~= -math.huge
@@ -184,6 +185,9 @@ function M.methods(App, guarded)
 				self:log(level, "%s", text)
 			end,
 			interval = self.interval,
+			may_write = function()
+				return (self:may_write()) -- asked again as the write leaves the queue (DF9, E7)
+			end,
 		})
 	end
 
@@ -261,13 +265,13 @@ function M.methods(App, guarded)
 		self.sensors:start(t, ps and ps.slots, age_of(ps, wall))
 		self.client = self:make_client()
 		self.disc = self:make_discovery()
-		self.allowed = false
+		self.allowed, self.processed, self.hold_writes = false, false, false
 		self.started = true
+		self:arm_tick() -- first: an error below must not leave the core without its tick
 		self.status:ui("online", false) -- not connected until the first good poll (K10)
 		self.disc:start()
 		self:apply_address(true)
 		self:sync_target()
-		self:arm_tick()
 	end
 	A.start = guarded("start", A._start)
 
@@ -281,12 +285,40 @@ function M.methods(App, guarded)
 			pcall(self.tick_timer.Cancel, self.tick_timer)
 			self.tick_timer = nil
 		end
+		if self.remove_timer then
+			pcall(self.remove_timer.Cancel, self.remove_timer)
+			self.remove_timer = nil
+		end
+		self.remove_seq = nil
 		self.client:stop()
 		self.disc:stop()
 		self.listener:stop()
 		self.started = false
+		self.running, self.ta, self.tp, self.online, self.allowed = false, nil, nil, nil, false
 	end
 	A.stop = guarded("stop", A._stop)
+
+	-- Removal from the project (E12, K12): one write back to the person's targets (applied = 0), then stop, when that
+	-- write is answered or after REMOVE_WAIT s, whichever comes first. Best effort (controller check C4).
+	function A:_remove()
+		if not self.started or self.stopped then
+			return
+		end
+		local t = self:clock()
+		self.last_seq = nil
+		self:out(self.engine:return_to_targets(t))
+		if self.last_seq == nil then
+			self:log("info", "removal: nothing to return (offline, off or not synced): stopping")
+			return self:_stop()
+		end
+		self.remove_seq = self.last_seq
+		self.remove_timer = self:timer(REMOVE_WAIT, function()
+			self.remove_timer = nil
+			self:log("warn", "removal: the return write was not answered in %d s: stopping", REMOVE_WAIT)
+			self:_stop()
+		end, "remove")
+	end
+	A.remove = guarded("remove", A._remove)
 
 	-- The Address and Port properties (DF6): a typed address wins; the pin's address is mirrored into Address. At a
 	-- start only an address other than the pin's is applied, so a kept Port value does not turn a found thermostat
@@ -315,6 +347,7 @@ function M.methods(App, guarded)
 		self:log("info", "a different thermostat: the engine starts clean (%s, E7)", tostring(why))
 		self:out(self.engine:repinned(self:clock()))
 		self.tstat = nil
+		self.hold_writes = true -- nothing queued for the old unit reaches the new one before it is read (E7)
 	end
 
 	function A:on_moved(address, port, was)
@@ -338,6 +371,12 @@ function M.methods(App, guarded)
 
 	function A:_user_target(heat, cool)
 		local t = self:clock()
+		if not self.processed then
+			self:log("warn", "user_target %s / %s refused: no poll processed yet, no targets to change",
+				tostring(heat), tostring(cool))
+			self.status:forget_one("ui.setpoints")
+			return
+		end
 		local now = self.engine:shown()
 		local h, c = cc_of(heat), cc_of(cool)
 		if (heat ~= nil and not h) or (cool ~= nil and not c) then
@@ -394,7 +433,11 @@ function M.methods(App, guarded)
 
 	function A:_set_fan(f)
 		self:log("warn", "set_fan(%s): fan writes are not built (the engine owns every write)", tostring(f))
-		self.status:forget_one("ui.fan")
+		local fan = self.poll and self.poll.fan
+		if fan ~= nil then
+			self.status:forget_one("ui.fan")
+			self.status:ui("fan", fan) -- sent again even though unchanged: Navigator snaps back
+		end
 	end
 	A.set_fan = guarded("set_fan", A._set_fan)
 
@@ -417,8 +460,8 @@ function M.methods(App, guarded)
 
 	-- Properties (section 6.3) ----------------------------------------------------------------------------------------
 
-	-- A new engine configuration: checked by building an engine; a running core restarts its engine on its own
-	-- persisted state (age 0: fresh), so nothing is forgotten but the windows.
+	-- A new engine configuration: checked by building an engine, then handed to the running engine, which keeps its
+	-- state (the back-off of E4 included).
 	function A:engine_set(key, value)
 		local old = self.ecfg[key]
 		self.ecfg[key] = value
@@ -432,12 +475,7 @@ function M.methods(App, guarded)
 			self.averaging = value
 		end
 		if self.started then
-			local p = self.engine:persisted()
-			self.engine = e
-			self:out(e:start(self.t, p, 0, nil))
-			if self.running then
-				self.client:poll_now()
-			end
+			self.engine:set_config(self.ecfg)
 		end
 	end
 

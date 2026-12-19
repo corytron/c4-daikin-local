@@ -25,7 +25,7 @@ local function world(opts)
 	opts = opts or {}
 	local w = {
 		now = opts.now or 1000, wall = opts.wall or 1.8e9, timers = {}, store = opts.store or {},
-		ui = {}, ui_calls = {}, props = {}, vars = {}, events = {}, logs = {}, posts = {}, asks = {},
+		ui = {}, ui_calls = {}, reqs = {}, post_at = {}, props = {}, vars = {}, events = {}, logs = {}, posts = {}, asks = {},
 		-- the thermostat, in the API's own floats (68 °F heat, 76 °F cool, heat mode)
 		th = {
 			name = "Room A", mode = 1, availableModes = { 0, 1, 2, 3, 4 }, state = 5, fan = 0, fanState = 0,
@@ -65,7 +65,7 @@ local function world(opts)
 
 	local function answer(method, path, body)
 		local th = w.th
-		if w.down then
+		if w.down or (w.info_down and path == "/query/info") then
 			return nil, nil, "timeout", "timeout"
 		end
 		if method == "GET" and path == "/" then
@@ -74,6 +74,10 @@ local function world(opts)
 			return 200, json.encode(th)
 		elseif method == "POST" and path == "/control" then
 			w.posts[#w.posts + 1] = body
+			w.post_at[#w.post_at + 1] = w.transport.address
+			if w.ignore_writes then
+				return 200, "" -- accepted and never applied: a lost write
+			end
 			if w.fail_writes then
 				return 500, ""
 			end
@@ -90,6 +94,7 @@ local function world(opts)
 
 	w.transport = {
 		request = function(method, path, body, done)
+			w.reqs[#w.reqs + 1] = { method = method, path = path, address = w.transport.address, down = w.down }
 			after(w.delay, function()
 				done(answer(method, path, body))
 			end)
@@ -119,6 +124,16 @@ local function world(opts)
 		mdns = { open = function() return true end, send = function() return true end, close = function() end },
 		siblings = function() return {} end,
 		ask_sensor = function(slot) w.asks[#w.asks + 1] = slot end,
+		new_transport = function() -- GET / at another address: answers for any unit
+			return {
+				set_target = function(self, address, port) self.address, self.port = address, port end,
+				request = function(_, _, _, done)
+					after(w.delay, function()
+						done(200, json.encode({ model = "ONETOUCH", api_ver = 1, firmware = "4.1.6" }))
+					end)
+				end,
+			}
+		end,
 		ui = setmetatable({}, {
 			__index = function(_, name)
 				return function(...)
@@ -441,5 +456,187 @@ describe("dk.app", function()
 		core:command("Return To My Targets")
 		w.advance(10)
 		assert.are.equal(20.0, w.th.heatSetpoint)
+	end)
+
+	describe("the review of 89c0952", function()
+		local function polls_at(w, address, from)
+			local n = 0
+			for i = from or 1, #w.reqs do
+				local r = w.reqs[i]
+				if r.path == "/query/info" and r.address == address and not r.down then
+					n = n + 1
+				end
+			end
+			return n
+		end
+
+		it("drops a queued write when identity falls in doubt before it leaves (P1, DF9)", function()
+			local w, core = running()
+			w.th.name = "Room B" -- the next poll puts identity in doubt
+			core:command("Poll Now")
+			core:user_target(2110, nil) -- still allowed: queued, waits 2 s
+			w.advance(0.1)
+			assert.is_false((core.disc:writes_allowed()))
+			w.advance(10)
+			assert.are.equal(0, #w.posts)
+		end)
+
+		it("sends nothing queued for the old unit to a newly picked one (E7)", function()
+			local w, core = running()
+			core.disc:heard({ { instance = "Room B", key = "room b", address = "10.0.2.181", port = 80, ttl = 120,
+				txt = { model = "ONETOUCH", brand = "DK", type = "residential", mac = "00:00:5E:00:53:D2",
+					api_ver = "1", firmware = "4.1.6" } } })
+			core:user_target(2110, nil) -- queued for the old unit
+			w.info_down = true -- from now polls fail (the new unit's first one too); a POST would still land
+			core:property_changed("Found Thermostats", "00:00:5E:00:53:D2")
+			w.advance(0.2) -- the pick is confirmed: the pin moves
+			assert.are.equal("10.0.2.181", w.transport.address)
+			w.advance(5)
+			assert.are.equal(0, #w.posts)
+			w.info_down = false
+			w.advance(60)
+			assert.is_true(polls_at(w, "10.0.2.181") > 0)
+			assert.are.equal("10.0.2.181", w.post_at[1]) -- the targets, sent after the new unit was read
+			assert.are.same({ 2110, 2440 }, w.ui.setpoints)
+		end)
+
+		it("reads the identity again when GET / failed at start (DF2)", function()
+			local w = world()
+			w.down = true
+			local core = w.core_new()
+			core:start()
+			w.advance(5)
+			w.down = false
+			w.advance(120)
+			assert.is_true((core.disc:writes_allowed()))
+			assert.are.same({ 2000, 2440 }, w.ui.setpoints)
+			core:user_target(2110, nil)
+			w.advance(10)
+			assert.are.equal("heatSetpoint=21.1&coolSetpoint=24.4", w.posts[1])
+		end)
+
+		it("sends the return write on removal, then stops (E12)", function()
+			local w, core = running(nil, ONE_SLOT)
+			for _ = 1, 2 do
+				core:sensor_report(1, 70, "F")
+				w.advance(600)
+			end
+			assert.are.equal(19.0, w.th.heatSetpoint)
+			core:remove()
+			w.advance(30)
+			assert.are.equal(20.0, w.th.heatSetpoint)
+			assert.is_false(core.started)
+			local n = #w.reqs
+			w.advance(120)
+			assert.are.equal(n, #w.reqs) -- stopped: nothing more
+		end)
+
+		it("polls again after stop() then start()", function()
+			local w, core = running()
+			core:stop()
+			local n = #w.reqs
+			core:start()
+			w.advance(100)
+			assert.is_true(polls_at(w, A_IP, n + 1) > 0)
+			assert.are.same({ true }, w.ui.online)
+		end)
+
+		it("keeps the tick going after an error inside it", function()
+			local w, core = running()
+			local calls, real = 0, core.sensors.rejoin_asks
+			core.sensors.rejoin_asks = function(...)
+				calls = calls + 1
+				if calls == 1 then
+					error("tick fault")
+				end
+				return real(...)
+			end
+			w.advance(95)
+			assert.is_true(w.logged("tick fault"))
+			assert.is_true(calls >= 3)
+		end)
+
+		it("shows no targets and takes no change before the first processed poll", function()
+			local w = world({ store = {} })
+			w.store.pin = { mac = A12, address = A_IP, port = 80, model = "ONETOUCH", api_ver = 1 }
+			w.down = true
+			local core = w.core_new()
+			core:start()
+			w.advance(5)
+			assert.is_nil(w.ui.setpoints)
+			assert.is_nil(w.props["Heat Target"])
+			assert.are.same({ true }, w.ui.averaging)
+			core:user_target(2110, nil)
+			assert.is_true(w.logged("user_target 2110 / nil refused"))
+			w.down = false
+			w.advance(120)
+			assert.are.same({ 2000, 2440 }, w.ui.setpoints)
+			assert.are.equal(0, #w.posts)
+		end)
+
+		it("feeds the sensors no reading from a poll the engine did not process (§5.2)", function()
+			local w, core = running(nil, ONE_SLOT)
+			core:sensor_report(1, 70, "F")
+			w.advance(31)
+			assert.are.equal(2000, core.sensors.hi[1])
+			w.th.name = "Room B" -- doubt: polls are not processed
+			w.th.spaceTemp = 25.0
+			w.advance(95)
+			assert.are.equal(2000, core.sensors.hi[1])
+		end)
+
+		it("forgets an old refusal once a write is accepted", function()
+			local w, core = running()
+			w.refuse = "setpoint out of range"
+			core:user_target(2110, nil)
+			w.advance(10)
+			w.refuse = nil
+			w.advance(400) -- the retry after the back-off is accepted
+			assert.is_nil(core.refusal)
+			w.ignore_writes = true -- now writes are lost, three in a row
+			core:user_target(2160, nil)
+			w.advance(600)
+			assert.matches("not accepting writes", w.ui.message[1])
+		end)
+
+		it("keeps the back-off of a refusal across Averaging Off (E4)", function()
+			local w, core = running()
+			w.refuse = "no"
+			core:user_target(2110, nil)
+			w.advance(10)
+			assert.are.equal(1, #w.posts)
+			core:command("Averaging Off")
+			w.advance(200)
+			assert.are.equal(1, #w.posts)
+			assert.are.same({ false }, w.ui.averaging)
+		end)
+	end)
+
+	describe("what the Control4 side asked for", function()
+		it("fires Sensor Source Missing at most once per slot per hour", function()
+			local w, core = running(nil, ONE_SLOT)
+			core:sensor_unavailable(1, "source missing")
+			core:sensor_unavailable(1, "source missing")
+			assert.are.equal(1, w.count(E.missing))
+			core:sensor_unavailable(1, "unbound")
+			w.advance(3601)
+			core:sensor_unavailable(1, "source missing")
+			assert.are.equal(2, w.count(E.missing))
+		end)
+
+		it("sends the fan again after refusing set_fan, so Navigator snaps back", function()
+			local w, core = running()
+			local before = w.ui_calls.fan
+			core:set_fan(1)
+			assert.are.equal(before + 1, w.ui_calls.fan)
+			assert.are.same({ 0 }, w.ui.fan)
+			assert.are.equal(0, #w.posts)
+		end)
+
+		it("accepts a reserved fourth argument to sensor_report", function()
+			local _, core = running(nil, ONE_SLOT)
+			core:sensor_report(1, 70, "F", { last_known = true, timestamp = 12 })
+			assert.are.equal(2111, core.sensors.value[1])
+		end)
 	end)
 end)

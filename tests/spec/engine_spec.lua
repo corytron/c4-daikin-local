@@ -86,6 +86,25 @@ describe("dk.engine against the GPU model's traces", function()
 	end
 end)
 
+describe("dk.engine set_config", function()
+	it("takes new values and keeps the state, the back-off of E4 included", function()
+		local LIM = { 1000, 3200, 1200, 3700 }
+		local e = engine.new({ R = 50 })
+		e:start(0, nil, nil, nil)
+		e:poll(0, 1, 2000, 2500, 2000, LIM, 200, 1, nil) -- targets taken
+		assert.is_table((e:user_target(10, 2100, 2500, "heat", false, nil)))
+		e:write_refused(11, "no")
+		local before = e:persisted()
+		e:set_config({ R = 50, averaging = false })
+		assert.is_false(e.avg)
+		assert.are.equal(3, e.fails)
+		assert.are.same(before, e:persisted())
+		assert.is_nil((e:poll(40, 1, 2000, 2500, 2000, LIM, 200, 1, nil))) -- still in back-off: nothing sent
+		assert.has_error(function() e:set_config({ steps = "half" }) end)
+		assert.is_false(e.avg) -- a refused configuration changes nothing
+	end)
+end)
+
 describe("dk.engine start", function()
 	local LIM, DELTA = { 1000, 3200, 1200, 3700 }, 200
 	local cfg = { R = 50, C = 200, G = 60, P = 600 }

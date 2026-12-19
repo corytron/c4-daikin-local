@@ -266,8 +266,11 @@ local function navigator(self, app, p, poll)
 			self:ui("temperature", shown)
 		end
 	end
-	local t = app.engine:shown()
-	self:ui("setpoints", t.heat, t.cool) -- the person's targets, never the shifted setpoints (I9)
+	self:ui("averaging", app.averaging and true or false) -- optional on the Control4 side
+	if p.have_state then -- no targets before the first poll of a new install
+		local t = app.engine:shown()
+		self:ui("setpoints", t.heat, t.cool) -- the person's targets, never the shifted setpoints (I9)
+	end
 	if poll then
 		self:ui("units", units)
 		self:ui("mode", poll.mode)
@@ -349,6 +352,9 @@ local function properties(self, app, p, poll, fresh)
 	self:prop(S.fresh, tostring(fresh))
 	for j = 1, 8 do
 		self:prop("Slot " .. j .. " Status", slot_text(app, j, units))
+	end
+	if not p.have_state then
+		return -- the mirror is left as it is until there are targets
 	end
 	local M = status.NAMES.mirror
 	self:prop(M.heat, status.mirror_text(p.user_heat, units))
