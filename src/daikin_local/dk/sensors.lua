@@ -199,8 +199,8 @@ function Sensors:drain()
 end
 
 function Sensors:_ask(now, j)
-	local x = self.source(j)
-	if x ~= nil then
+	local ok, x = pcall(self.source, j)
+	if ok and x ~= nil then
 		self:_report(now, j, x, true) -- an answer counts as it comes, on the clock of the ask
 	end
 end
@@ -235,11 +235,17 @@ end
 
 function Sensors:report(now, slot, x)
 	check_slot(slot)
+	if self.cfg.slots[slot] == nil then -- a slot without configuration holds no state
+		return
+	end
 	self:_report(now, slot, x, false)
 end
 
 function Sensors:occupancy(now, slot, o)
 	check_slot(slot)
+	if self.cfg.slots[slot] == nil then
+		return
+	end
 	o = o and true or false
 	now = now - self.glost
 	self.t_occ[slot] = now
@@ -250,6 +256,9 @@ end
 
 function Sensors:unavailable(now, slot)
 	check_slot(slot)
+	if self.cfg.slots[slot] == nil then
+		return
+	end
 	if not self.stale[slot] and self.value[slot] ~= nil then
 		self:_slot_event("stale", now, slot, { why = "unavailable" })
 	end
@@ -257,6 +266,9 @@ function Sensors:unavailable(now, slot)
 end
 
 function Sensors:gap(_, lost)
+	if not finite(lost) or lost < 0 then
+		lost = 0
+	end
 	for _, k in ipairs(TIMES) do
 		local t = self[k]
 		for j = 1, N do
@@ -326,7 +338,7 @@ function Sensors:tick(now, tstat)
 		end
 	end
 	for j = 1, N do
-		if self.value[j] ~= nil then
+		if self.cfg.slots[j] and self.value[j] ~= nil then
 			self:_tick_slot(now, j, tstat)
 		end
 	end
@@ -383,7 +395,8 @@ function Sensors:_counted(now, set, tstat)
 	return self:_outliers(now, cnt) -- 3 (SG5), against the slots left after SG4 and SG7
 end
 
--- 4 (SG10): below the least number, an event on entry and every day while it lasts (SG8).
+-- 4 (SG10): below the least number, an event on entry (one an hour at most) and every day
+-- while it lasts (SG8). Call average once per poll.
 function Sensors:_too_few(now, count)
 	local c = self.cfg
 	if c.configured == 0 then
@@ -391,6 +404,9 @@ function Sensors:_too_few(now, count)
 	end
 	if self.few_since == nil then
 		self.few_since = now
+		if now - self.ev_few < HOUR then
+			return
+		end
 	elseif now - self.ev_few < DAY then
 		return
 	end
@@ -438,6 +454,28 @@ function Sensors:average(now, preset, tstat)
 	return rmean(sv, sw), use, rule ~= "none" and occd or {}
 end
 
+-- Forgets one slot: its source changed, or it is being checked again (SG15).
+function Sensors:clear(slot)
+	check_slot(slot)
+	self.value[slot], self.lo[slot], self.hi[slot], self.rejoin_at[slot] = nil, nil, nil, nil
+	for _, k in ipairs(TIMES) do
+		self[k][slot] = NEG
+	end
+	for _, k in ipairs({ "occ", "occ_eff", "stale", "rj_ask", "asked", "implausible", "stuck", "outlier" }) do
+		self[k][slot] = false
+	end
+end
+
+-- New configuration for a running manager: the slots it no longer has are forgotten.
+function Sensors:set_config(cfg)
+	self.cfg = config(cfg)
+	for j = 1, N do
+		if self.cfg.slots[j] == nil then
+			self:clear(j)
+		end
+	end
+end
+
 local PERSIST = { "value", "t_report", "t_change", "occ", "t_occ", "occ_since", "occ_eff", "lo", "hi" }
 local IS_TIME = { t_report = true, t_change = true, t_occ = true, occ_since = true }
 
@@ -466,16 +504,19 @@ function Sensors:start(now, per, age)
 		age = nil
 	end
 	self:_reset()
-	if per ~= nil then
+	local c = self.cfg
+	if type(per) == "table" then
 		for j = 1, N do
-			local p = per[j] or {}
-			self.value[j] = finite(p.value) and p.value or nil
-			self.lo[j] = finite(p.lo) and p.lo or nil
-			self.hi[j] = finite(p.hi) and p.hi or nil
+			local p = c.slots[j] ~= nil and type(per[j]) == "table" and per[j] or {}
+			-- a value is kept only when a report could have set it (SG2); the range only as a pair
+			self.value[j] = whole(p.value) and p.value >= c.lo and p.value <= c.hi and p.value or nil
+			if finite(p.lo) and finite(p.hi) then
+				self.lo[j], self.hi[j] = p.lo, p.hi
+			end
 			self.occ[j], self.occ_eff[j] = p.occ == true, p.occ_eff == true
 			for _, k in ipairs(TIMES) do
 				local a = p[k]
-				if not finite(a) then
+				if not finite(a) or a < 0 then -- never, or a damaged age: as old as can be
 					self[k][j] = NEG
 				elseif age == nil then
 					self[k][j] = now
@@ -487,7 +528,7 @@ function Sensors:start(now, per, age)
 				self.stale[j] = self.value[j] ~= nil
 			end
 		end
-		self.glost = age == nil and self.cfg.S + 1 or age -- queued while down, as of now - age
+		self.glost = age == nil and c.S + 1 or age -- queued while down, as of now - age
 	end
 	self.gap_ask = true -- every source is asked once at the first tick
 end

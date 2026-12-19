@@ -58,15 +58,22 @@ local function config(c)
 		hi = c.hi, nmin = c.nmin, slots = slots }
 end
 
-local function check_step(m, rec, exp, asks, where, out)
-	if not same_list(asks, rec.k) then
-		return where .. "asks " .. show(asks) .. ", the model " .. show(rec.k or {})
+local function check_step(m, rec, exp, asks, where, out, w)
+	local want_asks = {}
+	for _, j in ipairs(rec.k or {}) do
+		if w[j] ~= nil then -- the model also asks a slot without configuration that holds a value
+			want_asks[#want_asks + 1] = j
+		end
+	end
+	if not same_list(asks, want_asks) then
+		return where .. "asks " .. show(asks) .. ", the model " .. show(want_asks)
 	end
 	for _, d in ipairs(rec.d or {}) do
 		exp[d[1] + 1] = d[2] == nil and json.null or d[2]
 	end
 	for j = 1, sensors.N do
-		for f, name in ipairs(FIELDS) do
+		-- the model keeps state for a slot without configuration; the module drops its messages
+		for f, name in ipairs(w[j] ~= nil and FIELDS or {}) do
 			local want = exp[(j - 1) * NF + f]
 			want = want ~= json.null and want or nil
 			if IS_BOOL[name] and want == nil then
@@ -87,9 +94,9 @@ local function check_step(m, rec, exp, asks, where, out)
 	return nil
 end
 
-local function check_persisted(per, rec, where)
+local function check_persisted(per, rec, where, w)
 	for j = 1, sensors.N do
-		for f, name in ipairs(PERSIST) do
+		for f, name in ipairs(w[j] ~= nil and PERSIST or {}) do
 			local want = rec.per[j][f]
 			if IS_BOOL[name] and want == nil then
 				want = false
@@ -138,13 +145,13 @@ local function replay(line)
 		local where = "sequence " .. line.seq .. " step " .. i .. " " .. json.encode(e) .. ": "
 		if kind == "p" then
 			local per = m:persisted(now)
-			local err = check_persisted(per, step, where)
+			local err = check_persisted(per, step, where, line.cfg.w)
 			if err then
 				return err
 			end
 			saved = json.decode(json.encode(per))
 		end
-		local err = check_step(m, step, exp, asks, where, out)
+		local err = check_step(m, step, exp, asks, where, out, line.cfg.w)
 		if err then
 			return err
 		end
@@ -167,7 +174,7 @@ describe("dk.sensors against the GPU model's traces", function()
 	end
 	fh:close()
 	it("read " .. seqs .. " sequences, " .. events .. " events", function()
-		assert.is_true(seqs > 0)
+		assert.is_true(seqs >= 50 and events >= 5000)
 	end)
 end)
 
@@ -343,10 +350,64 @@ describe("dk.sensors", function()
 		m:unavailable(86420, 2)
 		m:drain()
 		m:average(86430, nil, nil)
-		assert.are.same({ { kind = "too_few", now = 86430, count = 1, nmin = 2, since = 86430 } }, m:drain())
+		assert.are.same({}, m:drain()) -- a new spell within the hour of the last event: no flood
+		m:report(86440, 2, 2100)
+		m:report(86440 + 180, 2, 2100)
+		assert.are.equal(2100, (m:average(86440 + 180, nil, nil)))
+		m:unavailable(90100, 2)
+		m:drain()
+		m:average(90100, nil, nil)
+		assert.are.same({ { kind = "too_few", now = 90100, count = 1, nmin = 2, since = 90100 } }, m:drain())
 		local none = make({})
 		none:average(0, nil, nil)
 		assert.are.same({}, none:drain()) -- no slot configured: averaging is not in use
+	end)
+
+	it("starts from a damaged save without raising or keeping what a report could not have set", function()
+		local m = make(three())
+		for _, per in ipairs({ 5, "x", { 7 }, { { value = "x" } }, { { value = 0, t_report = 0 } } }) do
+			m:start(1000, per, 0)
+			m:tick(1030, nil)
+			assert.is_nil((m:average(1030, nil, nil)))
+			assert.is_nil(m.value[1])
+		end
+		m:start(1000, { { value = 2100, t_report = 10, t_change = 10, lo = 2000 } }, 0) -- a range of one end
+		m:tick(1030, nil)
+		assert.is_nil(m.lo[1])
+		m:start(1000, { { value = 2100, t_report = -50, t_change = -50 } }, 0) -- an age from the future
+		m:tick(1030, nil)
+		assert.is_true(m.stale[1])
+		m:start(1000, { nil, nil, nil, { value = 2100, t_report = 0 } }, 0) -- a slot the configuration no longer has
+		assert.is_nil(m.value[4])
+	end)
+
+	it("holds nothing for a slot without configuration, and forgets on clear and set_config (SG15)", function()
+		local m = make({ slots = { { weight = 1 } } })
+		m:report(0, 2, 2100)
+		m:occupancy(0, 2, true)
+		m:unavailable(0, 2)
+		assert.is_nil(m.value[2])
+		assert.are.same({}, m:drain())
+		m:report(0, 1, 2100)
+		m:clear(1)
+		assert.is_nil(m.value[1])
+		assert.is_nil((m:average(0, nil, nil)))
+		m:report(10, 1, 2200)
+		m:set_config({ slots = { nil, { weight = 1 } } })
+		assert.is_nil(m.value[1])
+		m:report(20, 2, 2300)
+		assert.are.equal(2300, (m:average(20, nil, nil)))
+	end)
+
+	it("survives a gap without a number and a source that raises", function()
+		local m = sensors.new({ slots = { { weight = 1 } } }, function()
+			error("the source is gone")
+		end)
+		m:report(0, 1, 2100)
+		m:gap(100, nil)
+		m:gap(100, -5)
+		m:tick(130, nil)
+		assert.are.equal(2100, (m:average(130, nil, nil)))
 	end)
 
 	it("treats a negative start age as unknown: every slot with a value stale", function()
