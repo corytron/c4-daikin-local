@@ -5,15 +5,22 @@
 	<name>Smarter Daikin One Thermostat</name>
 	<model>Daikin One (Local API)</model>
 	<created>12/18/2026 12:00 PM</created>
-	<modified>12/18/2026 12:00 PM</modified>
+	<modified>12/19/2026 12:00 PM</modified>
 	<version>1</version>
 	<control>lua_gen</control>
 	<controlmethod>ip</controlmethod>
 	<driver>DriverWorks</driver>
 	<minimum_os_version>3.3.0</minimum_os_version>
-	<!-- A skeleton (docs/scaffold-design.md section 5): no proxy, no connections and no
-	     capabilities until the design review (docs/design.md, gate G1). The thermostat
-	     proxy is added at gate G2; that change needs a controller reboot. -->
+	<!-- The first house install's surface (docs/design.md 6.1, D26; K7, K8, K48): the proxy, the static
+	     capabilities, the eight temperature inputs, the events and the commands are fixed from the first install.
+	     A proxy or <capabilities> change needs the device deleted and re-added, or a controller reboot.
+	     dk/surface.lua holds the same ids and tests/spec/surface_spec.lua checks the two agree.
+	     Variables are not declared in XML: they are created in OnDriverInit in this fixed order, ids 1001 to 1008
+	     (API 36_variable/_1-AddVariable.md):
+	     VARIABLES: 1001 AVERAGE_TEMPERATURE FLOAT, 1002 THERMOSTAT_TEMPERATURE FLOAT, 1003 CURRENT_OFFSET FLOAT,
+	     1004 DEVICE_HEAT_SETPOINT FLOAT, 1005 DEVICE_COOL_SETPOINT FLOAT, 1006 FRESH_SENSOR_COUNT INT,
+	     1007 MANUAL_OVERRIDE BOOL, 1008 PINNED_MAC STRING
+	     The mDNS search uses a dynamic network binding (6001), created at run time and not declared here. -->
 	<config>
 		<script file="driver.lua" encryption="0"/>
 		<documentation file="www/documentation.html"/>
@@ -23,6 +30,932 @@
 				<type>STRING</type>
 				<readonly>true</readonly>
 				<default></default>
+			</property>
+			<!-- Connection (design 3.1: DF1 Found Thermostats, DF6 a typed address wins, DF8 the status). -->
+			<property>
+				<name>Connection</name>
+				<type>LABEL</type>
+				<default>Connection</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Found Thermostats</name>
+				<type>DYNAMIC_LIST</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Thermostats heard on the network (mDNS); a pick pins one by its MAC (DF1, DF2)</tooltip>
+			</property>
+			<property>
+				<name>Address</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Empty: follow the picked thermostat. Typed: always used, never followed (DF6)</tooltip>
+			</property>
+			<property>
+				<name>Port</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Empty: the port the thermostat announces (DF2)</tooltip>
+			</property>
+			<property>
+				<name>Poll Interval (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>10</minimum>
+				<maximum>300</maximum>
+				<default>30</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Connection Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<!-- Control (design 4.2 with its start values, 4.7, 5.1, 5.2), with the core's names (dk.app NAMES). Numbers in the contract's units: hundredths of a degree C (cC) and seconds. -->
+			<property>
+				<name>Control</name>
+				<type>LABEL</type>
+				<default>Control</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Averaging</name>
+				<type>LIST</type>
+				<items>
+					<item>On</item>
+					<item>Off</item>
+				</items>
+				<default>On</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Show Thermostat Reading</name>
+				<type>LIST</type>
+				<items>
+					<item>No</item>
+					<item>Yes</item>
+				</items>
+				<default>No</default>
+				<readonly>false</readonly>
+				<tooltip>Yes: Navigator shows the thermostat's own reading, not the average (design 6)</tooltip>
+			</property>
+			<property>
+				<name>Setpoint Steps</name>
+				<type>LIST</type>
+				<items>
+					<item>Fine</item>
+					<item>Whole</item>
+				</items>
+				<default>Fine</default>
+				<readonly>false</readonly>
+				<tooltip>On a Fahrenheit display: Fine sends tenths of a degree C, Whole sends whole degrees F (D30)</tooltip>
+			</property>
+			<property>
+				<name>Grid</name>
+				<type>LIST</type>
+				<items>
+					<item>Follow</item>
+					<item>Fahrenheit</item>
+					<item>Celsius</item>
+				</items>
+				<default>Follow</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Celsius Step (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>10</minimum>
+				<maximum>100</maximum>
+				<default>50</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Offset Clamp (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>500</maximum>
+				<default>200</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Smoothing Window (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>60</minimum>
+				<maximum>3600</maximum>
+				<default>900</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Deadband (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>200</maximum>
+				<default>30</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Offset Write Interval (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>60</minimum>
+				<maximum>3600</maximum>
+				<default>600</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Offset Step (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>10</minimum>
+				<maximum>500</maximum>
+				<default>100</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Offset Step Up (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>10</minimum>
+				<maximum>500</maximum>
+				<default>55</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Write Grace (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>10</minimum>
+				<maximum>600</maximum>
+				<default>60</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Setpoint Tolerance (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>50</maximum>
+				<default>5</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Manual Changes Per Hour</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>1</minimum>
+				<maximum>20</maximum>
+				<default>4</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Offset In Emergency Heat</name>
+				<type>LIST</type>
+				<items>
+					<item>On</item>
+					<item>Off</item>
+				</items>
+				<default>On</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Sensor Stale Timeout (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>300</minimum>
+				<maximum>7200</maximum>
+				<default>1800</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Sensor Range Low (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>2000</maximum>
+				<default>500</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Sensor Range High (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>2000</minimum>
+				<maximum>6000</maximum>
+				<default>4500</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Sensor Deviation Limit (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>100</minimum>
+				<maximum>3000</maximum>
+				<default>1000</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Outlier Limit (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>50</minimum>
+				<maximum>2000</maximum>
+				<default>400</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Exclude Outliers</name>
+				<type>LIST</type>
+				<items>
+					<item>No</item>
+					<item>Yes</item>
+				</items>
+				<default>No</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Stuck Time (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>3600</minimum>
+				<maximum>172800</maximum>
+				<default>21600</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Stuck Movement (cC)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>10</minimum>
+				<maximum>1000</maximum>
+				<default>100</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Exclude Stuck Sensors</name>
+				<type>LIST</type>
+				<items>
+					<item>No</item>
+					<item>Yes</item>
+				</items>
+				<default>No</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Minimum Fresh Sensors</name>
+				<type>LIST</type>
+				<items>
+					<item>Auto</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+				</items>
+				<default>Auto</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Occupancy Rule</name>
+				<type>LIST</type>
+				<items>
+					<item>None</item>
+					<item>Triple</item>
+					<item>Only</item>
+				</items>
+				<default>None</default>
+				<readonly>false</readonly>
+				<tooltip>Until presets carry it (design 6.2, G4): one rule for all</tooltip>
+			</property>
+			<!-- Sensor slots (design 5, 5.1; K47): "Slot N <field>", parsed by one pattern (dk/slots.lua). A slot reads its temperature input (connection 100 + N) while it is bound, else the variable named here. -->
+			<property>
+				<name>Sensor Slot 1</name>
+				<type>LABEL</type>
+				<default>Sensor Slot 1</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Slot 1 Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>Not Used</item>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>Not Used</default>
+				<readonly>false</readonly>
+				<tooltip>Not Used: the slot is off; 0 keeps it configured but out of the average</tooltip>
+			</property>
+			<property>
+				<name>Slot 1 Device</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Device id whose variable is watched (empty: the temperature input only)</tooltip>
+			</property>
+			<property>
+				<name>Slot 1 Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of the temperature on that device</tooltip>
+			</property>
+			<property>
+				<name>Slot 1 Scale</name>
+				<type>LIST</type>
+				<items>
+					<item>Celsius</item>
+					<item>Fahrenheit</item>
+					<item>Fahrenheit x10</item>
+				</items>
+				<default>Celsius</default>
+				<readonly>false</readonly>
+				<tooltip>The watched variable's scale, stated, never guessed (SG3)</tooltip>
+			</property>
+			<property>
+				<name>Slot 1 Occupancy Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
+			</property>
+			<property>
+				<name>Slot 1 Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Sensor Slot 2</name>
+				<type>LABEL</type>
+				<default>Sensor Slot 2</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Slot 2 Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>Not Used</item>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>Not Used</default>
+				<readonly>false</readonly>
+				<tooltip>Not Used: the slot is off; 0 keeps it configured but out of the average</tooltip>
+			</property>
+			<property>
+				<name>Slot 2 Device</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Device id whose variable is watched (empty: the temperature input only)</tooltip>
+			</property>
+			<property>
+				<name>Slot 2 Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of the temperature on that device</tooltip>
+			</property>
+			<property>
+				<name>Slot 2 Scale</name>
+				<type>LIST</type>
+				<items>
+					<item>Celsius</item>
+					<item>Fahrenheit</item>
+					<item>Fahrenheit x10</item>
+				</items>
+				<default>Celsius</default>
+				<readonly>false</readonly>
+				<tooltip>The watched variable's scale, stated, never guessed (SG3)</tooltip>
+			</property>
+			<property>
+				<name>Slot 2 Occupancy Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
+			</property>
+			<property>
+				<name>Slot 2 Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Sensor Slot 3</name>
+				<type>LABEL</type>
+				<default>Sensor Slot 3</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Slot 3 Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>Not Used</item>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>Not Used</default>
+				<readonly>false</readonly>
+				<tooltip>Not Used: the slot is off; 0 keeps it configured but out of the average</tooltip>
+			</property>
+			<property>
+				<name>Slot 3 Device</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Device id whose variable is watched (empty: the temperature input only)</tooltip>
+			</property>
+			<property>
+				<name>Slot 3 Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of the temperature on that device</tooltip>
+			</property>
+			<property>
+				<name>Slot 3 Scale</name>
+				<type>LIST</type>
+				<items>
+					<item>Celsius</item>
+					<item>Fahrenheit</item>
+					<item>Fahrenheit x10</item>
+				</items>
+				<default>Celsius</default>
+				<readonly>false</readonly>
+				<tooltip>The watched variable's scale, stated, never guessed (SG3)</tooltip>
+			</property>
+			<property>
+				<name>Slot 3 Occupancy Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
+			</property>
+			<property>
+				<name>Slot 3 Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Sensor Slot 4</name>
+				<type>LABEL</type>
+				<default>Sensor Slot 4</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Slot 4 Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>Not Used</item>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>Not Used</default>
+				<readonly>false</readonly>
+				<tooltip>Not Used: the slot is off; 0 keeps it configured but out of the average</tooltip>
+			</property>
+			<property>
+				<name>Slot 4 Device</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Device id whose variable is watched (empty: the temperature input only)</tooltip>
+			</property>
+			<property>
+				<name>Slot 4 Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of the temperature on that device</tooltip>
+			</property>
+			<property>
+				<name>Slot 4 Scale</name>
+				<type>LIST</type>
+				<items>
+					<item>Celsius</item>
+					<item>Fahrenheit</item>
+					<item>Fahrenheit x10</item>
+				</items>
+				<default>Celsius</default>
+				<readonly>false</readonly>
+				<tooltip>The watched variable's scale, stated, never guessed (SG3)</tooltip>
+			</property>
+			<property>
+				<name>Slot 4 Occupancy Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
+			</property>
+			<property>
+				<name>Slot 4 Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Sensor Slot 5</name>
+				<type>LABEL</type>
+				<default>Sensor Slot 5</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Slot 5 Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>Not Used</item>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>Not Used</default>
+				<readonly>false</readonly>
+				<tooltip>Not Used: the slot is off; 0 keeps it configured but out of the average</tooltip>
+			</property>
+			<property>
+				<name>Slot 5 Device</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Device id whose variable is watched (empty: the temperature input only)</tooltip>
+			</property>
+			<property>
+				<name>Slot 5 Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of the temperature on that device</tooltip>
+			</property>
+			<property>
+				<name>Slot 5 Scale</name>
+				<type>LIST</type>
+				<items>
+					<item>Celsius</item>
+					<item>Fahrenheit</item>
+					<item>Fahrenheit x10</item>
+				</items>
+				<default>Celsius</default>
+				<readonly>false</readonly>
+				<tooltip>The watched variable's scale, stated, never guessed (SG3)</tooltip>
+			</property>
+			<property>
+				<name>Slot 5 Occupancy Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
+			</property>
+			<property>
+				<name>Slot 5 Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Sensor Slot 6</name>
+				<type>LABEL</type>
+				<default>Sensor Slot 6</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Slot 6 Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>Not Used</item>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>Not Used</default>
+				<readonly>false</readonly>
+				<tooltip>Not Used: the slot is off; 0 keeps it configured but out of the average</tooltip>
+			</property>
+			<property>
+				<name>Slot 6 Device</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Device id whose variable is watched (empty: the temperature input only)</tooltip>
+			</property>
+			<property>
+				<name>Slot 6 Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of the temperature on that device</tooltip>
+			</property>
+			<property>
+				<name>Slot 6 Scale</name>
+				<type>LIST</type>
+				<items>
+					<item>Celsius</item>
+					<item>Fahrenheit</item>
+					<item>Fahrenheit x10</item>
+				</items>
+				<default>Celsius</default>
+				<readonly>false</readonly>
+				<tooltip>The watched variable's scale, stated, never guessed (SG3)</tooltip>
+			</property>
+			<property>
+				<name>Slot 6 Occupancy Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
+			</property>
+			<property>
+				<name>Slot 6 Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Sensor Slot 7</name>
+				<type>LABEL</type>
+				<default>Sensor Slot 7</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Slot 7 Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>Not Used</item>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>Not Used</default>
+				<readonly>false</readonly>
+				<tooltip>Not Used: the slot is off; 0 keeps it configured but out of the average</tooltip>
+			</property>
+			<property>
+				<name>Slot 7 Device</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Device id whose variable is watched (empty: the temperature input only)</tooltip>
+			</property>
+			<property>
+				<name>Slot 7 Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of the temperature on that device</tooltip>
+			</property>
+			<property>
+				<name>Slot 7 Scale</name>
+				<type>LIST</type>
+				<items>
+					<item>Celsius</item>
+					<item>Fahrenheit</item>
+					<item>Fahrenheit x10</item>
+				</items>
+				<default>Celsius</default>
+				<readonly>false</readonly>
+				<tooltip>The watched variable's scale, stated, never guessed (SG3)</tooltip>
+			</property>
+			<property>
+				<name>Slot 7 Occupancy Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
+			</property>
+			<property>
+				<name>Slot 7 Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Sensor Slot 8</name>
+				<type>LABEL</type>
+				<default>Sensor Slot 8</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Slot 8 Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>Not Used</item>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>Not Used</default>
+				<readonly>false</readonly>
+				<tooltip>Not Used: the slot is off; 0 keeps it configured but out of the average</tooltip>
+			</property>
+			<property>
+				<name>Slot 8 Device</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Device id whose variable is watched (empty: the temperature input only)</tooltip>
+			</property>
+			<property>
+				<name>Slot 8 Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of the temperature on that device</tooltip>
+			</property>
+			<property>
+				<name>Slot 8 Scale</name>
+				<type>LIST</type>
+				<items>
+					<item>Celsius</item>
+					<item>Fahrenheit</item>
+					<item>Fahrenheit x10</item>
+				</items>
+				<default>Celsius</default>
+				<readonly>false</readonly>
+				<tooltip>The watched variable's scale, stated, never guessed (SG3)</tooltip>
+			</property>
+			<property>
+				<name>Slot 8 Occupancy Variable</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
+			</property>
+			<property>
+				<name>Slot 8 Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<!-- The targets mirrored read-only, saved with the project and read back at start (design 4.7 E6). -->
+			<property>
+				<name>Targets</name>
+				<type>LABEL</type>
+				<default>Targets</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Heat Target</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Cool Target</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Override Held</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<!-- Read-only status (design 6.3): Driver Status is the driver's own, the rest the core's. -->
+			<property>
+				<name>Status</name>
+				<type>LABEL</type>
+				<default>Status</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Driver Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Model</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Firmware</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>API Version</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>MAC</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Online</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Thermostat Reading</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Average</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Offset</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Device Setpoints</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Last Write</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Fresh Sensors</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
 			</property>
 			<property>
 				<name>Debug Mode</name>
@@ -43,5 +976,536 @@
 			</property>
 			<!-- DEV-ONLY END -->
 		</properties>
+		<!-- Composer actions (XML 30_actions/): the same names as the commands, so both reach the core alike. -->
+		<actions>
+			<action>
+				<name>Averaging On</name>
+				<command>Averaging On</command>
+				<sort_order>1</sort_order>
+				<params/>
+			</action>
+			<action>
+				<name>Averaging Off</name>
+				<command>Averaging Off</command>
+				<sort_order>2</sort_order>
+				<params/>
+			</action>
+			<action>
+				<name>Clear Manual Override</name>
+				<command>Clear Manual Override</command>
+				<sort_order>3</sort_order>
+				<params/>
+			</action>
+			<action>
+				<name>Include Sensor</name>
+				<command>Include Sensor</command>
+				<sort_order>4</sort_order>
+				<params>
+					<param>
+						<name>Slot</name>
+						<type>LIST</type>
+						<items>
+							<item>1</item>
+							<item>2</item>
+							<item>3</item>
+							<item>4</item>
+							<item>5</item>
+							<item>6</item>
+							<item>7</item>
+							<item>8</item>
+						</items>
+						<default>1</default>
+					</param>
+				</params>
+			</action>
+			<action>
+				<name>Exclude Sensor</name>
+				<command>Exclude Sensor</command>
+				<sort_order>5</sort_order>
+				<params>
+					<param>
+						<name>Slot</name>
+						<type>LIST</type>
+						<items>
+							<item>1</item>
+							<item>2</item>
+							<item>3</item>
+							<item>4</item>
+							<item>5</item>
+							<item>6</item>
+							<item>7</item>
+							<item>8</item>
+						</items>
+						<default>1</default>
+					</param>
+				</params>
+			</action>
+			<action>
+				<name>Clear Slot</name>
+				<command>Clear Slot</command>
+				<sort_order>6</sort_order>
+				<params>
+					<param>
+						<name>Slot</name>
+						<type>LIST</type>
+						<items>
+							<item>1</item>
+							<item>2</item>
+							<item>3</item>
+							<item>4</item>
+							<item>5</item>
+							<item>6</item>
+							<item>7</item>
+							<item>8</item>
+						</items>
+						<default>1</default>
+					</param>
+				</params>
+			</action>
+			<action>
+				<name>Poll Now</name>
+				<command>Poll Now</command>
+				<sort_order>7</sort_order>
+				<params/>
+			</action>
+			<action>
+				<name>Return To My Targets</name>
+				<command>Return To My Targets</command>
+				<sort_order>8</sort_order>
+				<params/>
+			</action>
+			<action>
+				<name>Take Targets From Thermostat</name>
+				<command>Take Targets From Thermostat</command>
+				<sort_order>9</sort_order>
+				<params/>
+			</action>
+			<action>
+				<name>Take Over</name>
+				<command>Take Over</command>
+				<sort_order>10</sort_order>
+				<params/>
+			</action>
+			<action>
+				<name>Resume Offset Writes</name>
+				<command>Resume Offset Writes</command>
+				<sort_order>11</sort_order>
+				<params/>
+			</action>
+			<action>
+				<name>Accept API Version</name>
+				<command>Accept API Version</command>
+				<sort_order>12</sort_order>
+				<params/>
+			</action>
+		</actions>
+		<!-- Device Specific Commands for programming (XML 35_commands_xml/; design 6.3). Names and parameters are fixed forever (K48): programming refers to them. -->
+		<commands>
+			<command>
+				<name>Averaging On</name>
+				<description>Turn averaging on for NAME</description>
+				<sort_order>0</sort_order>
+			</command>
+			<command>
+				<name>Averaging Off</name>
+				<description>Turn averaging off for NAME</description>
+				<sort_order>1</sort_order>
+			</command>
+			<command>
+				<name>Clear Manual Override</name>
+				<description>Clear the manual override of NAME</description>
+				<sort_order>2</sort_order>
+			</command>
+			<command>
+				<name>Include Sensor</name>
+				<description>Include sensor slot PARAM1 in NAME's average</description>
+				<sort_order>3</sort_order>
+				<params>
+					<param>
+						<name>Slot</name>
+						<type>LIST</type>
+						<items>
+							<item>1</item>
+							<item>2</item>
+							<item>3</item>
+							<item>4</item>
+							<item>5</item>
+							<item>6</item>
+							<item>7</item>
+							<item>8</item>
+						</items>
+					</param>
+				</params>
+			</command>
+			<command>
+				<name>Exclude Sensor</name>
+				<description>Exclude sensor slot PARAM1 from NAME's average</description>
+				<sort_order>4</sort_order>
+				<params>
+					<param>
+						<name>Slot</name>
+						<type>LIST</type>
+						<items>
+							<item>1</item>
+							<item>2</item>
+							<item>3</item>
+							<item>4</item>
+							<item>5</item>
+							<item>6</item>
+							<item>7</item>
+							<item>8</item>
+						</items>
+					</param>
+				</params>
+			</command>
+			<command>
+				<name>Clear Slot</name>
+				<description>Clear sensor slot PARAM1 of NAME</description>
+				<sort_order>5</sort_order>
+				<params>
+					<param>
+						<name>Slot</name>
+						<type>LIST</type>
+						<items>
+							<item>1</item>
+							<item>2</item>
+							<item>3</item>
+							<item>4</item>
+							<item>5</item>
+							<item>6</item>
+							<item>7</item>
+							<item>8</item>
+						</items>
+					</param>
+				</params>
+			</command>
+			<command>
+				<name>Poll Now</name>
+				<description>Read NAME now</description>
+				<sort_order>6</sort_order>
+			</command>
+			<command>
+				<name>Return To My Targets</name>
+				<description>Return NAME to the targets, without an offset</description>
+				<sort_order>7</sort_order>
+			</command>
+			<command>
+				<name>Take Targets From Thermostat</name>
+				<description>Take NAME's targets from the thermostat</description>
+				<sort_order>8</sort_order>
+			</command>
+			<command>
+				<name>Take Over</name>
+				<description>Let NAME control a thermostat another device also holds</description>
+				<sort_order>9</sort_order>
+			</command>
+			<command>
+				<name>Resume Offset Writes</name>
+				<description>Resume NAME's offset writes</description>
+				<sort_order>10</sort_order>
+			</command>
+			<command>
+				<name>Accept API Version</name>
+				<description>Accept the thermostat's API version for NAME</description>
+				<sort_order>11</sort_order>
+			</command>
+		</commands>
 	</config>
+	<!-- thermostatV2 on 5001 (design 6.1, K1; XML 50_connections_xml/_15-id.md). -->
+	<proxies>
+		<proxy proxybindingid="5001" name="Smarter Daikin One Thermostat" primary="True">thermostatV2</proxy>
+	</proxies>
+	<!-- Static capabilities (Snap One's thermostat proxy guide, 100_thermostat_capabilities/; design 6.1, K8).
+	     Fixed for good: two setpoints (K29), no legacy schedule (K19), no scale change from Control4 (K26), the
+	     lists of states and fan states, connection status, the remote sensor (K34). The rest start here and are
+	     changed at run time by DYNAMIC_CAPABILITIES_CHANGED and ALLOWED_HVAC_MODES_CHANGED (120_thermostat_
+	     protocol_notifications/_90, _40): limits inward (K27), resolutions 1 °F and 0.5 °C, deadbands rounded up
+	     from setpointDelta (K28). Presets and their schedule stay off now and are switched on at run time at G4
+	     (CAN_PRESET, CAN_PRESET_SCHEDULE; K19). Nothing newer than OS 3.3.0 is used (K17). -->
+	<capabilities>
+		<has_connection_status>True</has_connection_status>
+		<has_temperature>True</has_temperature>
+		<has_single_setpoint>False</has_single_setpoint>
+		<can_heat>True</can_heat>
+		<can_cool>True</can_cool>
+		<can_do_auto>True</can_do_auto>
+		<can_change_scale>False</can_change_scale>
+		<scheduling>False</scheduling>
+		<can_preset>False</can_preset>
+		<can_preset_schedule>False</can_preset_schedule>
+		<can_inc_dec_setpoints>False</can_inc_dec_setpoints>
+		<can_humidify>False</can_humidify>
+		<can_dehumidify>False</can_dehumidify>
+		<can_calibrate>False</can_calibrate>
+		<can_lock_buttons>False</can_lock_buttons>
+		<has_humidity>False</has_humidity>
+		<has_outdoor_temperature>False</has_outdoor_temperature>
+		<has_extras>False</has_extras>
+		<has_remote_sensor>True</has_remote_sensor>
+		<hvac_modes>Off,Heat,Cool,Auto,Emergency</hvac_modes>
+		<hvac_states>Off,Heat,Cool,Aux Heat,Fan,Idle,Dehumidify,Unknown</hvac_states>
+		<fan_modes>Auto,On,Circulate</fan_modes>
+		<fan_states>Off,On</fan_states>
+		<setpoint_heat_min_f>50</setpoint_heat_min_f>
+		<setpoint_heat_max_f>86</setpoint_heat_max_f>
+		<setpoint_cool_min_f>54</setpoint_cool_min_f>
+		<setpoint_cool_max_f>90</setpoint_cool_max_f>
+		<setpoint_heat_min_c>10</setpoint_heat_min_c>
+		<setpoint_heat_max_c>30</setpoint_heat_max_c>
+		<setpoint_cool_min_c>12</setpoint_cool_min_c>
+		<setpoint_cool_max_c>32</setpoint_cool_max_c>
+		<setpoint_heat_resolution_f>1</setpoint_heat_resolution_f>
+		<setpoint_cool_resolution_f>1</setpoint_cool_resolution_f>
+		<setpoint_heat_resolution_c>0.5</setpoint_heat_resolution_c>
+		<setpoint_cool_resolution_c>0.5</setpoint_cool_resolution_c>
+		<setpoint_heatcool_deadband_f>4</setpoint_heatcool_deadband_f>
+		<setpoint_heatcool_deadband_c>2</setpoint_heatcool_deadband_c>
+		<current_temperature_resolution_f>1</current_temperature_resolution_f>
+		<current_temperature_resolution_c>0.5</current_temperature_resolution_c>
+	</capabilities>
+	<!-- Event ids are fixed forever (K48; XML 40_events_xml/). -->
+	<events>
+		<event>
+			<id>1</id>
+			<name>Manual Override Started</name>
+			<description>When NAME's setpoints are changed outside Control4 (a manual override starts)</description>
+			<sort_order>1</sort_order>
+		</event>
+		<event>
+			<id>2</id>
+			<name>Manual Override Cleared</name>
+			<description>When NAME: manual override cleared</description>
+			<sort_order>2</sort_order>
+		</event>
+		<event>
+			<id>3</id>
+			<name>Sensor Stale</name>
+			<description>When NAME: sensor stale</description>
+			<sort_order>3</sort_order>
+		</event>
+		<event>
+			<id>4</id>
+			<name>Sensor Recovered</name>
+			<description>When NAME: sensor recovered</description>
+			<sort_order>4</sort_order>
+		</event>
+		<event>
+			<id>5</id>
+			<name>No Fresh Sensors</name>
+			<description>When NAME: no fresh sensors</description>
+			<sort_order>5</sort_order>
+		</event>
+		<event>
+			<id>6</id>
+			<name>Offset At Clamp</name>
+			<description>When NAME: offset at clamp</description>
+			<sort_order>6</sort_order>
+		</event>
+		<event>
+			<id>7</id>
+			<name>Thermostat Offline</name>
+			<description>When NAME: thermostat offline</description>
+			<sort_order>7</sort_order>
+		</event>
+		<event>
+			<id>8</id>
+			<name>Thermostat Online</name>
+			<description>When NAME: thermostat online</description>
+			<sort_order>8</sort_order>
+		</event>
+		<event>
+			<id>9</id>
+			<name>Changed While Offline</name>
+			<description>When NAME: changed while offline</description>
+			<sort_order>9</sort_order>
+		</event>
+		<event>
+			<id>10</id>
+			<name>Identity In Doubt</name>
+			<description>When NAME: identity in doubt</description>
+			<sort_order>10</sort_order>
+		</event>
+		<event>
+			<id>11</id>
+			<name>Another Writer</name>
+			<description>When NAME: another writer</description>
+			<sort_order>11</sort_order>
+		</event>
+		<event>
+			<id>12</id>
+			<name>Not Accepting Writes</name>
+			<description>When NAME: not accepting writes</description>
+			<sort_order>12</sort_order>
+		</event>
+		<event>
+			<id>13</id>
+			<name>Started From Old State</name>
+			<description>When NAME: started from old state</description>
+			<sort_order>13</sort_order>
+		</event>
+		<event>
+			<id>14</id>
+			<name>Same Thermostat As Another Device</name>
+			<description>When NAME: same thermostat as another device</description>
+			<sort_order>14</sort_order>
+		</event>
+		<event>
+			<id>15</id>
+			<name>Sensor Source Missing</name>
+			<description>When NAME: sensor source missing</description>
+			<sort_order>15</sort_order>
+		</event>
+		<event>
+			<id>16</id>
+			<name>Firmware Or API Version Changed</name>
+			<description>When NAME: firmware or api version changed</description>
+			<sort_order>16</sort_order>
+		</event>
+		<event>
+			<id>17</id>
+			<name>Settings Changed At Thermostat</name>
+			<description>When NAME: settings changed at thermostat</description>
+			<sort_order>17</sort_order>
+		</event>
+	</events>
+	<!-- 5001 the proxy; 101 to 108 the slots' temperature inputs, consumers of TEMPERATURE_VALUE (K38; the guide's
+	     110_thermostat_connection_classes/_2). Ids fixed forever (K48). -->
+	<connections>
+		<connection>
+			<id>5001</id>
+			<facing>6</facing>
+			<connectionname>Thermostat</connectionname>
+			<type>2</type>
+			<consumer>False</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>THERMOSTAT</classname>
+				</class>
+			</classes>
+			<hidden>True</hidden>
+		</connection>
+		<connection>
+			<id>101</id>
+			<facing>6</facing>
+			<connectionname>Slot 1 Temperature</connectionname>
+			<type>1</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE_VALUE</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection>
+			<id>102</id>
+			<facing>6</facing>
+			<connectionname>Slot 2 Temperature</connectionname>
+			<type>1</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE_VALUE</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection>
+			<id>103</id>
+			<facing>6</facing>
+			<connectionname>Slot 3 Temperature</connectionname>
+			<type>1</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE_VALUE</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection>
+			<id>104</id>
+			<facing>6</facing>
+			<connectionname>Slot 4 Temperature</connectionname>
+			<type>1</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE_VALUE</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection>
+			<id>105</id>
+			<facing>6</facing>
+			<connectionname>Slot 5 Temperature</connectionname>
+			<type>1</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE_VALUE</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection>
+			<id>106</id>
+			<facing>6</facing>
+			<connectionname>Slot 6 Temperature</connectionname>
+			<type>1</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE_VALUE</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection>
+			<id>107</id>
+			<facing>6</facing>
+			<connectionname>Slot 7 Temperature</connectionname>
+			<type>1</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE_VALUE</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection>
+			<id>108</id>
+			<facing>6</facing>
+			<connectionname>Slot 8 Temperature</connectionname>
+			<type>1</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE_VALUE</classname>
+				</class>
+			</classes>
+		</connection>
+	</connections>
 </devicedata>
