@@ -9,6 +9,7 @@ One Control4 driver for the Daikin One Touch thermostat over Daikin's Local API.
 | Real thing | Placeholder |
 |---|---|
 | Thermostat | `10.0.2.180`, MAC `00:00:5E:00:53:D1` |
+| A second thermostat or a moved address, in tests | `10.0.2.181`, MAC `00:00:5E:00:53:D2` |
 | Controller, VM, Windows VM | `10.0.2.10`, `192.0.2.7`, `192.0.2.8` |
 | Control4 ids | this driver 9050, its proxy 9051, sensors 9060 to 9067, room 9100 |
 | Rooms | "Room A" to "Room H" |
@@ -126,7 +127,7 @@ P14 to P20 came from the edge-case research; P21 from D30. In each, the wall ste
 
 - The Local API was already on. The thermostat announces `<name>._http._tcp.local` on mDNS: host `daikinone-thermostat-<last three MAC bytes>.local`, **port 80**, TXT `model=ONETOUCH`, `brand=DK`, `type=residential`, `mac=<MAC>`, `api_ver=1`, `firmware=4.1.6`. (P1: port 80. Q1: yes.)
 - The MAC's vendor prefix is the Wi-Fi module maker's, not Daikin's: a scan by vendor prefix does not find it.
-- `GET /` and `GET /query/info` answer JSON in 15 to 90 ms. `/query/info` carries exactly the documented keys. `GET /` has no MAC and no name; `/query/info` has the name and no MAC.
+- `GET /` and `GET /query/info` answer JSON in 15 to 90 ms. `/query/info` carries exactly the documented keys. `GET /` carries `api_ver` (a number), `type`, `model`, `brand` and `firmware`, and has no MAC and no name; `/query/info` has the name and no MAC.
 - With `tempUnits` 0 (Fahrenheit display) every value is Celsius (P2, for reads). Setpoints read as whole °F reported in tenths of a degree C (72 °F reads 22.2, 68 °F reads 20): the grid is probably whole °F, and `tol` must cover the rounding to 0.1 °C (P3, read side; the write side is untested).
 - `availableModes` is 0 to 4; `setpointDelta` reads 2.
 
