@@ -660,7 +660,12 @@ local function new_c4(env)
 	-- The fourth argument, COMMAND or NOTIFY [SDK 25_proxy/_6-SendToProxy], is
 	-- recorded with the rest: nil when the driver left it out, where Director
 	-- decides by the binding number (a NOTIFY from 1000 up, else a COMMAND).
-	function c4:SendToProxy(binding, command, params, kind)
+	-- A fifth argument (allowEmptyValues) that is there and no boolean, an explicit nil included, raises as
+	-- Director does (seen on a controller: "Error: 5th parameter must be a boolean value").
+	function c4:SendToProxy(binding, command, params, kind, ...)
+		if select("#", ...) > 0 and type((...)) ~= "boolean" then
+			error("Error: 5th parameter must be a boolean value", 2)
+		end
 		record("SendToProxy", binding, command, params, kind)
 	end
 

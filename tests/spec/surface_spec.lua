@@ -19,6 +19,23 @@ local function block(tag)
 end
 
 describe("driver.xml against the surface manifest (K48)", function()
+	-- Composer refuses a second property of one name ("An item with the same key has already been added", seen on
+	-- a controller with a label and a status row both named Status) and the device's page may not build.
+	it("names no property, action, command or event twice", function()
+		for _, kind in ipairs({ "property", "action", "command", "event" }) do
+			local parent = kind == "property" and "properties" or kind .. "s"
+			local seen, twice, count = {}, {}, 0
+			for body in block(parent):gmatch("<" .. kind .. ">(.-)</" .. kind .. ">") do
+				local name = assert(body:match("<name>(.-)</name>"), "a " .. kind .. " without a name")
+				count = count + 1
+				if seen[name] then twice[#twice + 1] = name end
+				seen[name] = true
+			end
+			assert.is_true(count > 0, "no " .. kind .. " found")
+			assert.same({}, twice, kind .. " names declared twice")
+		end
+	end)
+
 	it("declares thermostatV2 on 5001 and the eight temperature inputs 101 to 108, nothing else", function()
 		assert.truthy(xml:find('<proxy proxybindingid="5001"[^>]*>thermostatV2</proxy>'))
 		local ids, classes, consumers = {}, {}, {}
