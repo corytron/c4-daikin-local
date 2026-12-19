@@ -1,0 +1,445 @@
+-- dk.app: the driver core (docs/design.md sections 4.3, 4.4 start, 4.7 E6 E7 E9 E12 E15 E16, 5.2, 6, 7; #51).
+-- Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0.
+--
+-- Every env function is a fake: a virtual clock and scheduler, a wall clock, a store, a thermostat behind a fake
+-- transport that answers GET /, GET /query/info and POST /control, and recorders for the UI, properties, variables
+-- and events. Placeholders only: the thermostat is 10.0.2.180 / 00:00:5E:00:53:D1, named "Room A".
+
+local json = require("dkjson")
+local app = require("dk.app")
+
+local A_IP, A12 = "10.0.2.180", "00005e0053d1"
+local E = app.NAMES.events
+
+local function decode(text)
+	local value, _, err = json.decode(text)
+	if err then
+		error(err)
+	end
+	return value
+end
+
+-- The world ---------------------------------------------------------------------------------------------------------
+
+local function world(opts)
+	opts = opts or {}
+	local w = {
+		now = opts.now or 1000, wall = opts.wall or 1.8e9, timers = {}, store = opts.store or {},
+		ui = {}, ui_calls = {}, props = {}, vars = {}, events = {}, logs = {}, posts = {}, asks = {},
+		-- the thermostat, in the API's own floats (68 °F heat, 76 °F cool, heat mode)
+		th = {
+			name = "Room A", mode = 1, availableModes = { 0, 1, 2, 3, 4 }, state = 5, fan = 0, fanState = 0,
+			tempUnits = 0, spaceTemp = 20.0, heatSetpoint = 20.0, coolSetpoint = 24.4, heatSetpointMin = 10,
+			heatSetpointMax = 30.2, coolSetpointMin = 12, coolSetpointMax = 32.2, setpointDelta = 2, spaceHum = 45,
+		},
+		down = false, refuse = nil, fail_writes = false, delay = 0.05,
+	}
+
+	local function after(s, fn)
+		local t = { at = w.now + s, fn = fn }
+		t.Cancel = function(self) self.cancelled = true end
+		w.timers[#w.timers + 1] = t
+		return t
+	end
+	w.after = after
+
+	-- Runs the timers due within `dt` seconds, in order.
+	function w.advance(dt)
+		local target = w.now + dt
+		while true do
+			local best, bi
+			for i, t in ipairs(w.timers) do
+				if not t.cancelled and t.at <= target and (best == nil or t.at < best.at) then
+					best, bi = t, i
+				end
+			end
+			if not best then
+				break
+			end
+			table.remove(w.timers, bi)
+			w.now = math.max(w.now, best.at)
+			best.fn()
+		end
+		w.now = target
+	end
+
+	local function answer(method, path, body)
+		local th = w.th
+		if w.down then
+			return nil, nil, "timeout", "timeout"
+		end
+		if method == "GET" and path == "/" then
+			return 200, json.encode({ model = "ONETOUCH", api_ver = 1, firmware = "4.1.6", brand = "DK" })
+		elseif method == "GET" and path == "/query/info" then
+			return 200, json.encode(th)
+		elseif method == "POST" and path == "/control" then
+			w.posts[#w.posts + 1] = body
+			if w.fail_writes then
+				return 500, ""
+			end
+			if w.refuse then
+				return 200, json.encode({ error = true, reason = w.refuse })
+			end
+			for k, v in body:gmatch("([%w]+)=([%-%d%.]+)") do
+				th[k] = tonumber(v)
+			end
+			return 200, ""
+		end
+		return 404, ""
+	end
+
+	w.transport = {
+		request = function(method, path, body, done)
+			after(w.delay, function()
+				done(answer(method, path, body))
+			end)
+		end,
+		set_target = function(self, address, port)
+			self.address, self.port = address, port
+		end,
+	}
+
+	w.env = {
+		now = function() return w.now end,
+		wall = function() return w.wall + w.now end,
+		after = after,
+		persist_get = function(key) return w.store[key] end,
+		persist_set = function(key, t)
+			if w.store_fails then
+				error("flash full")
+			end
+			w.store[key] = json.decode(json.encode(t)) -- a copy, as PersistData keeps it
+		end,
+		set_property = function(name, text) w.props[name] = text end,
+		set_variable = function(name, value) w.vars[name] = value end,
+		fire_event = function(name) w.events[#w.events + 1] = name end,
+		log = function(level, text) w.logs[#w.logs + 1] = level .. " " .. text end,
+		json_decode = decode,
+		transport = w.transport,
+		mdns = { open = function() return true end, send = function() return true end, close = function() end },
+		siblings = function() return {} end,
+		ask_sensor = function(slot) w.asks[#w.asks + 1] = slot end,
+		ui = setmetatable({}, {
+			__index = function(_, name)
+				return function(...)
+					w.ui_calls[name] = (w.ui_calls[name] or 0) + 1
+					w.ui[name] = { ... }
+				end
+			end,
+		}),
+	}
+	if opts.pin ~= false and w.store.pin == nil then
+		w.store.pin = { mac = A12, address = A_IP, port = 80, model = "ONETOUCH", api_ver = 1, firmware = "4.1.6" }
+	end
+
+	function w.core_new(props)
+		local core = app.new(w.env)
+		for name, value in pairs(props or {}) do
+			core:property_changed(name, value)
+		end
+		w.core = core
+		return core
+	end
+
+	function w.count(name)
+		local n = 0
+		for _, e in ipairs(w.events) do
+			n = n + (e == name and 1 or 0)
+		end
+		return n
+	end
+
+	function w.logged(pattern)
+		for _, l in ipairs(w.logs) do
+			if l:find(pattern) then
+				return true
+			end
+		end
+		return false
+	end
+
+	return w
+end
+
+local ONE_SLOT = { ["Slot 1 Weight"] = "1" }
+local TWO_SLOTS = { ["Slot 1 Weight"] = "1", ["Slot 2 Weight"] = "1" }
+
+-- A started core after its first poll.
+local function running(opts, props)
+	local w = world(opts)
+	local core = w.core_new(props)
+	core:start()
+	w.advance(5)
+	return w, core
+end
+
+-- Specs -------------------------------------------------------------------------------------------------------------
+
+describe("dk.app", function()
+	it("starts, confirms the pinned thermostat and shows the first poll", function()
+		local w, core = running()
+		assert.are.equal(A_IP, w.transport.address)
+		assert.are.same({ true }, w.ui.online)
+		assert.are.same({ 2000, 2440 }, w.ui.setpoints)
+		assert.are.same({ 1 }, w.ui.mode)
+		assert.are.same({ 2000 }, w.ui.temperature)
+		assert.are.same({ 45 }, w.ui.humidity)
+		assert.are.same({ 1000, 3020, 1200, 3220 }, w.ui.limits)
+		assert.is_true(core.disc:writes_allowed())
+		assert.are.equal("Yes", w.props.Online)
+	end)
+
+	it("runs a normal hour: one offset write from the average, confirmed, targets unchanged", function()
+		local w, core = running(nil, ONE_SLOT)
+		for _ = 1, 6 do -- a room at 70 °F, reported every 10 minutes
+			core:sensor_report(1, 70, "F")
+			w.advance(600)
+		end
+		assert.are.equal(1, #w.posts)
+		assert.are.equal("heatSetpoint=19.0&coolSetpoint=23.4", w.posts[1])
+		assert.are.equal(19.0, w.th.heatSetpoint) -- landed
+		assert.are.same({ 2000, 2440 }, w.ui.setpoints) -- the person's targets, never the shifted ones (I9)
+		assert.are.same({ 2111 }, w.ui.temperature) -- the average while a sensor is fresh
+		assert.are.equal(0, #core.engine.chain) -- confirmed by a poll
+		assert.are.equal(-1.8, w.vars.CURRENT_OFFSET)
+		assert.are.equal(0, w.count(E.override_on))
+		assert.matches("^heatSetpoint", w.posts[1])
+		assert.matches("accepted", w.props["Last Write"])
+	end)
+
+	it("reads a wall press as a manual change and shows it", function()
+		local w, core = running()
+		w.th.heatSetpoint = 20.6 -- 69 °F at the wall
+		w.advance(31)
+		assert.are.same({ 2060, 2440 }, w.ui.setpoints)
+		assert.are.equal(1, w.count(E.override_on))
+		assert.is_true(w.vars.MANUAL_OVERRIDE)
+		assert.matches("^2060 ", w.props["Heat Target"])
+		assert.are.equal(0, #w.posts)
+		core:command("Clear Manual Override")
+		w.advance(10)
+		assert.are.equal(1, w.count(E.override_off))
+	end)
+
+	it("sends a Navigator change and keeps a nil setpoint", function()
+		local w, core = running()
+		core:user_target(2110, nil)
+		w.advance(10)
+		assert.are.equal("heatSetpoint=21.1&coolSetpoint=24.4", w.posts[1])
+		assert.are.same({ 2110, 2440 }, w.ui.setpoints)
+		core:user_target(2600, nil) -- heat above cool (#51): the cool target gives way
+		w.advance(10)
+		assert.are.same({ 2600, 2600 }, w.ui.setpoints)
+	end)
+
+	it("refuses locally a mode the thermostat does not list", function()
+		local w, core = running()
+		w.th.availableModes = { 0, 1 }
+		w.advance(31)
+		core:set_mode(2)
+		w.advance(10)
+		assert.are.equal(0, #w.posts)
+		core:set_mode("off")
+		w.advance(10)
+		assert.are.equal("mode=0", w.posts[1])
+	end)
+
+	describe("start (section 4.4, E6, E15)", function()
+		local function restart(w, after_s, props)
+			w.core:stop()
+			w.wall = w.wall + after_s
+			local w2 = world({ store = w.store, now = w.now + 5, wall = w.wall })
+			w2.th = w.th
+			local core = w2.core_new(props)
+			core:start()
+			w2.advance(5)
+			return w2, core
+		end
+
+		it("with fresh state keeps the targets and sends nothing the thermostat holds", function()
+			local w, core = running()
+			core:user_target(2110, nil)
+			w.advance(40)
+			assert.are.equal(1, #w.posts)
+			assert.are.equal(1, w.store.engine.schema)
+			assert.is_number(w.store.engine.saved_at)
+			local w2 = restart(w, 60)
+			assert.are.same({ 2110, 2440 }, w2.ui.setpoints)
+			assert.are.equal(0, w2.count(E.old_state))
+			assert.are.equal(0, #w2.posts)
+		end)
+
+		it("with old state reports it, offers the take, and rebuilds at the first poll", function()
+			local w, core = running()
+			core:user_target(2110, nil)
+			w.advance(40)
+			w.th.heatSetpoint = 21.6 -- moved while the driver was down, within the clamp
+			w.th.coolSetpoint = 24.9
+			local w2, core2 = restart(w, 7 * 3600)
+			assert.are.equal(1, w2.count(E.old_state))
+			assert.are.same({ 2110, 2440 }, w2.ui.setpoints) -- kept: a common shift within the clamp
+			assert.are.equal(50, core2.engine:persisted().applied)
+			assert.are.equal(0, w2.count(E.override_on)) -- a doubtful start never reports a manual change
+		end)
+
+		it("with only the mirror takes it as the targets", function()
+			local w = world({ store = {} })
+			w.store.pin = { mac = A12, address = A_IP, port = 80, model = "ONETOUCH", api_ver = 1 }
+			local core = w.core_new({ ["Heat Target"] = "1890 (66.0 °F)", ["Cool Target"] = "2330 (74.0 °F)",
+				["Override Held"] = "No" })
+			core:start()
+			w.advance(5)
+			assert.are.same({ 1890, 2330 }, w.ui.setpoints) -- a common shift within the clamp: kept
+			assert.are.equal(110, core.engine:persisted().applied)
+		end)
+
+		it("with nothing takes the thermostat's setpoints and says so", function()
+			local w = running()
+			assert.are.same({ 2000, 2440 }, w.ui.setpoints)
+			assert.matches("targets taken from the thermostat", w.ui.message[1])
+		end)
+
+		it("round-trips the sensors' state (SG13): the average is there at the first poll", function()
+			local w, core = running(nil, ONE_SLOT)
+			core:sensor_report(1, 21.5, "C")
+			w.advance(31)
+			assert.are.equal(2150, w.store.sensors.slots[1].value)
+			local w2 = restart(w, 60, ONE_SLOT)
+			assert.are.same({ 2150 }, w2.ui.temperature)
+		end)
+
+		it("logs a failed save and goes on", function()
+			local w, core = running()
+			w.store_fails = true
+			core:user_target(2110, nil)
+			w.advance(40)
+			assert.is_true(w.logged("saving engine failed"))
+			assert.are.equal(1, #w.posts)
+		end)
+	end)
+
+	it("reads sensors in °F and in tenths of °F (SG3)", function()
+		local w, core = running(nil, TWO_SLOTS)
+		core:sensor_report(1, 70, "F")
+		core:sensor_report(2, 700, "F10")
+		w.advance(31)
+		assert.are.equal(2111, core.sensors.value[1])
+		assert.are.equal(2111, core.sensors.value[2])
+		assert.are.same({ 2111 }, w.ui.temperature)
+		assert.are.equal(2, tonumber(w.props["Fresh Sensors"]))
+	end)
+
+	it("goes offline after three failed polls and comes back", function()
+		local w, core = running()
+		w.down = true
+		w.advance(200)
+		assert.are.same({ false }, w.ui.online)
+		assert.are.same({}, w.ui.temperature) -- a dash
+		assert.are.equal(1, w.count(E.offline))
+		core:user_target(2110, nil) -- while offline: kept for the reconnect (E16)
+		w.th.heatSetpoint = 20.6 -- and a press at the wall meanwhile: Control4 wins
+		w.down = false
+		w.advance(200)
+		assert.are.same({ true }, w.ui.online)
+		assert.are.equal(1, w.count(E.online))
+		assert.are.equal(1, w.count(E.changed_offline))
+		assert.are.equal("heatSetpoint=21.1&coolSetpoint=24.4", w.posts[#w.posts])
+	end)
+
+	it("stops on a refused write and backs off", function()
+		local w, core = running()
+		w.refuse = "setpoint out of range"
+		core:user_target(2110, nil)
+		w.advance(60)
+		assert.are.equal(1, #w.posts)
+		assert.are.equal(1, w.count(E.not_accepting))
+		assert.matches("refused a write: setpoint out of range", w.ui.message[1])
+		w.advance(240) -- inside the back-off of 300 s: nothing more
+		assert.are.equal(1, #w.posts)
+	end)
+
+	it("passes a write answer to the engine only when it is the latest (#51)", function()
+		local w, core = running()
+		local failed = 0
+		local real = core.engine.write_failed
+		core.engine.write_failed = function(...)
+			failed = failed + 1
+			return real(...)
+		end
+		w.delay = 1
+		w.fail_writes = true
+		core:user_target(2110, nil)
+		w.advance(2.5) -- the first write is in flight
+		core:user_target(2160, nil)
+		w.advance(0.6) -- its answer arrives after a newer write was asked for
+		assert.are.equal(1, #w.posts)
+		assert.are.equal(0, failed)
+		w.advance(10) -- the newer one goes out and fails: that one counts
+		assert.are.equal(2, #w.posts)
+		assert.are.equal(1, failed)
+	end)
+
+	it("stops writes while identity is in doubt (DF9)", function()
+		local w, core = running()
+		w.th.name = "Room B" -- the name changed between polls
+		w.advance(31)
+		assert.is_false((core.disc:writes_allowed()))
+		assert.are.equal(1, w.count(E.doubt))
+		core:user_target(2110, nil)
+		w.advance(120)
+		assert.are.equal(0, #w.posts)
+		assert.matches("identity in doubt", w.ui.message[1])
+		assert.are.same({ 2110, 2440 }, w.ui.setpoints)
+	end)
+
+	it("counts a clock gap as offline and moves the sensors' ages (E9)", function()
+		local w, core = running(nil, ONE_SLOT)
+		core:sensor_report(1, 70, "F")
+		w.advance(31)
+		w.now = w.now + 3600 -- the driver stalled for an hour
+		w.advance(31)
+		assert.is_true(w.logged("a gap of"))
+		assert.is_true(core.sensors.stale[1])
+		assert.is_true(core.t < 1000)
+	end)
+
+	it("logs an error raised inside a callback and keeps the loop going", function()
+		local w, core = running()
+		local boom = true
+		w.env.ui = setmetatable({ setpoints = function() if boom then error("proxy fault") end end },
+			{ __index = function() return function() end end })
+		core:refresh_ui()
+		core:sensor_report(99, 70, "F") -- no such slot: the sensor manager raises
+		w.env.fire_event = function() error("event fault") end
+		w.th.heatSetpoint = 20.6
+		w.advance(31)
+		assert.is_true(w.logged("proxy fault"))
+		assert.is_true(w.logged("slot must be 1 to 8"))
+		assert.is_true(w.logged("event fault"))
+		boom = false
+		core:user_target(2110, nil)
+		w.advance(40)
+		assert.are.equal("heatSetpoint=21.1&coolSetpoint=24.4", w.posts[#w.posts])
+	end)
+
+	it("follows the Address property (DF6) and keeps a found pin found at a start", function()
+		local w, core = running(nil, { Address = A_IP, Port = "80" })
+		assert.is_nil(core.disc.pin.typed) -- the kept values did not turn the pin into a typed address
+		core:property_changed("Address", "10.0.2.181")
+		w.advance(5)
+		assert.are.equal("10.0.2.181", w.transport.address)
+		assert.is_true(core.disc.pin.typed)
+	end)
+
+	it("returns the thermostat to the targets on the command (E12)", function()
+		local w, core = running(nil, ONE_SLOT)
+		for _ = 1, 2 do
+			core:sensor_report(1, 70, "F")
+			w.advance(600)
+		end
+		assert.are.equal(19.0, w.th.heatSetpoint)
+		core:command("Return To My Targets")
+		w.advance(10)
+		assert.are.equal(20.0, w.th.heatSetpoint)
+	end)
+end)
