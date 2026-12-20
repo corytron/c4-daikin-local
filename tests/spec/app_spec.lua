@@ -690,10 +690,12 @@ describe("dk.app", function()
 		end)
 
 		-- A fan change from Control4 (section 6.1): the fan key alone, no setpoint and no mode with it.
-		it("writes a fan change as the fan key alone and shows the fan the next poll carries", function()
+		it("writes a fan change as the fan key alone and shows the pick at once", function()
 			local w, core = running()
 			core:set_fan(1)
 			assert.are.equal(0, #w.posts) -- it waits as a write does
+			assert.are.same({ 1 }, w.ui.fan) -- Navigator has the pick before the write (#73)
+			assert.are.equal(0, w.th.fan)
 			w.advance(10)
 			assert.are.same({ "fan=1" }, w.posts)
 			assert.are.same({ 1 }, w.ui.fan)
@@ -706,8 +708,38 @@ describe("dk.app", function()
 			core:set_fan(2)
 			core:set_fan(0)
 			core:set_fan(2)
+			assert.are.same({ 2 }, w.ui.fan) -- the last pick is the one shown
 			w.advance(10)
 			assert.are.same({ "fan=2" }, w.posts)
+			assert.are.same({ 2 }, w.ui.fan)
+			assert.is_nil(core.fan_pick) -- the poll after the write ended the pick
+		end)
+
+		it("keeps the pick shown through polls until the thermostat has answered the write", function()
+			local w, core = running()
+			core:set_fan(2)
+			core:on_poll(core.poll) -- a poll that still carries the old fan, ahead of the write
+			core:tick()
+			assert.are.same({ 2 }, w.ui.fan)
+			assert.is_truthy(core.fan_pick)
+		end)
+
+		it("shows a pick still on its way when a later change is refused", function()
+			local w, core = running()
+			core:set_fan(2)
+			core:set_fan(7) -- no such fan: refused, the pick on its way stays
+			assert.are.same({ 2 }, w.ui.fan)
+			w.advance(10)
+			assert.are.same({ "fan=2" }, w.posts)
+			assert.are.same({ 2 }, w.ui.fan)
+		end)
+
+		it("forgets a pick at stop", function()
+			local w, core = running()
+			core:set_fan(2)
+			core:stop()
+			assert.is_nil(core.fan_pick)
+			assert.are.equal(0, #w.posts)
 		end)
 
 		it("sends the fan again when a fan change cannot be written, so Navigator snaps back", function()
@@ -718,10 +750,12 @@ describe("dk.app", function()
 			assert.are.same({ 0 }, w.ui.fan)
 			w.refuse = "busy"
 			core:set_fan(1)
+			assert.are.same({ 1 }, w.ui.fan) -- shown at once
 			w.advance(10)
 			assert.are.same({ "fan=1" }, w.posts)
 			assert.are.same({ 0 }, w.ui.fan) -- refused by the thermostat: back to what it holds
-			assert.is_true(w.ui_calls.fan >= before + 2)
+			assert.is_nil(core.fan_pick)
+			assert.is_true(w.ui_calls.fan >= before + 3)
 		end)
 
 		it("tells Navigator the thermostat's fan after a write it accepted and did not apply", function()
@@ -729,10 +763,12 @@ describe("dk.app", function()
 			w.ignore_writes = true
 			local before = w.ui_calls.fan
 			core:set_fan(1)
+			assert.are.same({ 1 }, w.ui.fan)
 			w.advance(10)
 			assert.are.same({ "fan=1" }, w.posts)
-			assert.are.equal(before + 1, w.ui_calls.fan)
+			assert.are.equal(before + 2, w.ui_calls.fan) -- the pick, then the fan of the poll after the write
 			assert.are.same({ 0 }, w.ui.fan)
+			assert.is_nil(core.fan_pick)
 		end)
 
 		it("writes no fan change before a poll is processed", function()
