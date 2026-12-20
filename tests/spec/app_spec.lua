@@ -724,6 +724,27 @@ describe("dk.app", function()
 			assert.is_true(w.ui_calls.fan >= before + 2)
 		end)
 
+		it("tells Navigator the thermostat's fan after a write it accepted and did not apply", function()
+			local w, core = running()
+			w.ignore_writes = true
+			local before = w.ui_calls.fan
+			core:set_fan(1)
+			w.advance(10)
+			assert.are.same({ "fan=1" }, w.posts)
+			assert.are.equal(before + 1, w.ui_calls.fan)
+			assert.are.same({ 0 }, w.ui.fan)
+		end)
+
+		it("writes no fan change before a poll is processed", function()
+			local w, core = running()
+			core.processed = false
+			local before = w.ui_calls.fan
+			core:set_fan(1)
+			w.advance(1)
+			assert.are.equal(0, #w.posts)
+			assert.are.equal(before + 1, w.ui_calls.fan)
+		end)
+
 		it("writes no fan change while writes are stopped", function()
 			local w, core = running()
 			core.hold_writes = true

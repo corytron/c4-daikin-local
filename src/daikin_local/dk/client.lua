@@ -36,6 +36,10 @@
 --   })
 --   c:start()            polls now, then every `interval` s after the last poll ended
 --   c:poll_now()         folds into a poll already waiting; one in flight gets one more after it
+--   c:set_fan(fan)       -> "queued" | "replaced" | nil, reason; a person's fan change (0 auto, 1 on,
+--                        2 circulate), sent as the fan key alone and answered through
+--                        on_fan(result, reason, fan). It waits and is spaced as a write is, never goes
+--                        ahead of a write that waits, and the engine's on_write hears nothing of it
 --   c:write(send)        -> "queued" | "replaced" | nil, reason; a write that has not gone out is
 --                        replaced whole by the newer one, and only the write that goes out answers
 --   c:identity(fn)       fn(info) or fn(nil, reason); asks made together share one `GET /`
@@ -567,6 +571,9 @@ pump = function(self)
 	if self._due_poll then
 		p_at = max(free, self._due_poll)
 	end
+	if w_at and f_at then
+		f_at = max(f_at, w_at + EPS) -- never ahead of an engine write that waits: E12's return write has 5 s
+	end
 	if w_at and w_at <= now + EPS then
 		local w = self._write
 		self._write = nil
@@ -623,14 +630,18 @@ function Client:stop()
 	self._stopped = true
 	cancel(self._timer)
 	self._timer, self._timer_seq = nil, nil
-	if self._inflight then
-		cancel(self._inflight.guard)
+	local flying = self._inflight
+	if flying then
+		cancel(flying.guard)
 		self._inflight = nil
 	end
 	local write, waiting, fan = self._write, self._ident, self._fan
 	self._write, self._due_poll, self._ident, self._fan = nil, nil, {}, nil
 	if write then
 		emit(self, "write", "failed", "the client is stopped", write.seq, write.seq == self._wseq)
+	end
+	if flying and flying.kind == "fan" then -- its answer will be dropped unread: whoever asked is told
+		emit(self, "fan", "failed", "the client is stopped", flying.fan)
 	end
 	if fan then
 		emit(self, "fan", "failed", "the client is stopped", fan.fan)

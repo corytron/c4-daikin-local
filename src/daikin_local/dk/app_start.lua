@@ -452,10 +452,15 @@ function M.methods(App, guarded)
 		local answer, why
 		if not self.client or not self.running then
 			why = "the driver is not running"
-		elseif not self:may_write() then
-			why = "writes are not allowed now"
+		elseif not self.processed then
+			why = "no poll of the thermostat is processed yet" -- as a target change is refused
 		else
-			answer, why = self.client:set_fan(f)
+			local ok, reason = self:may_write()
+			if ok then
+				answer, why = self.client:set_fan(f)
+			else
+				why = reason or "writes are not allowed now"
+			end
 		end
 		if not answer then
 			self:log("warn", "set_fan(%s) refused: %s", tostring(f), tostring(why))
@@ -466,7 +471,10 @@ function M.methods(App, guarded)
 
 	function A:_on_fan(result, reason, f)
 		if result == "ok" then
-			return -- the poll that follows the write carries the fan
+			-- The poll that follows the write carries the fan: it is sent to Navigator changed or not, so a
+			-- thermostat that answered ok and kept its fan does not leave Navigator on the pick.
+			self.status:forget_one("ui.fan")
+			return
 		end
 		self:log("warn", "fan write %s %s (%s)", tostring(f), tostring(result), tostring(reason))
 		self:_fan_back()
