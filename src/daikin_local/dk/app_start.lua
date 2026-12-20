@@ -207,7 +207,10 @@ function M.methods(App, guarded)
 			timer = timer, now = ms, log = log,
 			pin = function() return self.disc:pin_mac() end,
 			accept = function(e) return discovery.thermostat(e) ~= nil end,
-			on_heard = function(entries, gone) self.disc:heard(entries, gone) end,
+			on_heard = function(entries, gone)
+				self:clock() -- the core's time, for what a sighting may start
+				self.disc:heard(entries, gone)
+			end,
 		})
 		return discovery.new({
 			ask = function() return self.listener:ask() end,
@@ -445,13 +448,19 @@ function M.methods(App, guarded)
 	A.sensor_occupancy = guarded("sensor_occupancy", App._sensor_occupancy)
 	A.sensor_unavailable = guarded("sensor_unavailable", App._sensor_unavailable)
 
-	function A:_mdns_datagram(data)
-		self:clock()
-		if self.listener then
-			self.listener:received(nil, nil, data, nil)
+	-- Every mDNS datagram of the network lands here, from any host, dozens a second (#67): nothing is done for it
+	-- beyond the listener's own bounded work. No clock, no render, no save: an accepted thermostat reaches the
+	-- core through on_heard and the discovery's guarded callbacks, which settle.
+	function A:mdns_datagram(data)
+		local l = self.listener
+		if not l then
+			return
+		end
+		local ok, err = pcall(l.received, l, nil, nil, data, nil)
+		if not ok then
+			self:log("error", "mdns_datagram: %s", tostring(err))
 		end
 	end
-	A.mdns_datagram = guarded("mdns_datagram", A._mdns_datagram)
 
 	function A:_refresh_ui()
 		self.status:forget()

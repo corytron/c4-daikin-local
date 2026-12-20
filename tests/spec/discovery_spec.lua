@@ -628,7 +628,7 @@ describe("dk.discovery", function()
 			h.kept = { mac = 7, address = { "x" } }
 			h.d:start()
 			assert.is_nil(h.d:target())
-			assert.are.equal("no thermostat picked", h.d:status())
+			assert.are.equal("no thermostat picked: none found on the network yet", h.d:status())
 		end)
 
 		it("m2: a GET / that never calls back does not block later follows", function()

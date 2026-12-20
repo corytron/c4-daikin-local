@@ -116,6 +116,29 @@ describe("the joined driver", function()
 		assert.is_nil(told(c4, "COOL_SETPOINT_CHANGED", "SETPOINT"))
 	end)
 
+	-- What a controller showed (#67): the thermostat answers only by multicast to port 5353, so the search's socket
+	-- has that port as its own, and the answer among other devices' chatter fills Found Thermostats.
+	it("searches from port 5353 and lists the thermostat that answers, without asking it anything", function()
+		local packets = require("helpers.mdns_packets")
+		local env, c4 = boot()
+		run(c4, 5)
+		assert.same({ 6001, 5353, "UDP", { MIRROR_UDP_PORT = true } }, c4.calls_to("NetPortOptions")[1])
+		assert.same({ 6001, 5353, "UDP" }, { unpack(c4.calls_to("NetConnect")[1], 1, 3) })
+		assert.truthy(env.Properties["Connection Status"]:find("none found", 1, true))
+		for _ = 1, 400 do -- other devices' questions, more than a slice's budget
+			fake.as(env, env.ReceivedFromNetwork, 6001, 5353, packets.packet({}, {}, { flags = 0, questions = 1,
+				question_bytes = packets.name("_airplay", "_tcp", "local") .. packets.u16(12) .. packets.u16(1) }))
+		end
+		fake.as(env, env.ReceivedFromNetwork, 6001, 5353, packets.thermostat())
+		run(c4, 2)
+		local lists = c4.calls_to("UpdatePropertyList")
+		assert.equal("Found Thermostats", lists[#lists][1])
+		assert.truthy(tostring(lists[#lists][2]):find("Thermostat A", 1, true))
+		assert.truthy(env.Properties["Connection Status"]:find("1 found", 1, true))
+		assert.equal(0, gets)
+		assert.equal(0, #posts)
+	end)
+
 	it("comes online at a typed address, takes the thermostat's targets and writes nothing", function()
 		local env, c4 = boot()
 		type_address(env, c4)

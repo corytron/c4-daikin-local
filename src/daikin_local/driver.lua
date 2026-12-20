@@ -51,6 +51,16 @@ if build_kind ~= "release" then
 		end
 	end
 end
+-- Development commands (dk/devcmds.lua, in dev builds only): handed to the loop at every load, a reload's included
+-- (docs/dev-loop.md); only a signed command reaches them.
+local devcmds = nil
+if devloop then
+	local ok, module = pcall(require, "dk.devcmds")
+	if ok and type(module) == "table" then
+		devcmds = module
+		pcall(devloop.set_signed_commands, module.commands)
+	end
+end
 local late_init_done = false
 local function dev_server()
 	return ((Properties["Dev Server"] or ""):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -273,7 +283,8 @@ function OnDriverDestroyed(strDIT)
 	log("info", "driver stopping (%s)", tostring(strDIT or "removed"))
 	to_app("stop")
 	if recheck then pcall(recheck.Cancel, recheck) end
-	if devloop then pcall(devloop.stop) end
+	-- The dev loop is not stopped here: a reload calls this before it loads the new code, and a loop stopped here
+	-- stays stopped when that code fails to load (seen on a controller, #67; docs/dev-loop.md).
 end
 
 -- Deleted from the project (K12, design 4.7 E12): the core's remove() sends one best-effort write of the targets
@@ -311,6 +322,27 @@ function OnWatchedVariableChanged(device, variable, value)
 	slot_event(slots:watched(device, variable, value))
 end
 
-function ReceivedFromNetwork(binding, _, data)
-	if tonumber(binding) == surface.MDNS_BINDING then to_app("mdns_datagram", data) end
+function ReceivedFromNetwork(binding, port, data, from)
+	if tonumber(binding) == surface.MDNS_BINDING then
+		to_app("mdns_datagram", data)
+	elseif devcmds then
+		pcall(devcmds.received, binding, port, data, from)
+	end
+end
+
+-- The mDNS binding's status, at debug level: what Director did with the connection (API 32/_27; #67).
+function OnConnectionStatusChanged(binding, port, state)
+	if devcmds and select(2, pcall(devcmds.status_changed, binding, port, state)) == true then return end
+	log("debug", "network binding %s port %s: %s", tostring(binding), tostring(port), tostring(state))
+end
+
+-- Development builds only (dk/devcmds.lua, #67): a UDP server's callbacks (API 33_server_sockets/_2, _5).
+if devcmds then
+	function OnServerStatusChanged(port, state, identifier)
+		pcall(devcmds.server_status, port, state, identifier)
+	end
+
+	function OnServerDataIn(handle, data, address, port)
+		pcall(devcmds.server_data, handle, data, address, port)
+	end
 end

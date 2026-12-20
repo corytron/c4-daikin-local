@@ -65,4 +65,14 @@ describe("driver dev-loop hook", function()
 		OnPropertyChanged("Dev Server")
 		assert.same({ "start vm:8088", "stop" }, calls)
 	end)
+
+	-- A reload calls OnDriverDestroyed before it loads the new code: a loop stopped there stays stopped when that
+	-- code does not load, and the device is lost to the server (seen on a controller, #67).
+	it("leaves the loop running when the driver is torn down", function()
+		load_driver("dev", "vm:8088")
+		OnDriverLateInit()
+		calls = {}
+		_G.OnDriverDestroyed("DIT_UPDATING")
+		assert.same({}, calls)
+	end)
 end)

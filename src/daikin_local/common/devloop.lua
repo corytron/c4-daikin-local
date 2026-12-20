@@ -705,6 +705,11 @@ end
 -- there would leave the old code in place, with every retry hitting the
 -- same teardown bug). `files` must come from a verified bundle.
 local function reload(files, version)
+	-- Before any teardown: a bundle without driver.lua (a server pointed at an empty tree) changes nothing (#67).
+	if type(files) ~= "table" or type(files["driver.lua"]) ~= "string" then
+		S.version = version -- not retried until the server has a different one
+		return "bundle has no driver.lua"
+	end
 	local warning
 	local destroy = rawget(_G, "OnDriverDestroyed")
 	if type(destroy) == "function" then

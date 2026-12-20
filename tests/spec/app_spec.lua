@@ -256,6 +256,37 @@ describe("dk.app", function()
 		assert.are.equal(1, (lines(POLL .. "average 66%.0 °F$")))
 	end)
 
+	-- On port 5353 any host's datagrams arrive, dozens a second (#67): one that is no thermostat's answer costs the
+	-- core nothing, no render and no save; a thermostat's answer is taken and settles.
+	it("does no work in the core for mDNS datagrams that are not a thermostat's answer", function()
+		local packets = require("helpers.mdns_packets")
+		local w, core = running()
+		local settled, real = 0, core.settle
+		core.settle = function(...)
+			settled = settled + 1
+			return real(...)
+		end
+		local question = packets.packet({}, {}, { flags = 0, questions = 1,
+			question_bytes = packets.name("_airplay", "_tcp", "local") .. packets.u16(12) .. packets.u16(1) })
+		local elsewhere = packets.packet({ packets.rr(packets.name("_airplay", "_tcp", "local"), 12, 4500,
+			packets.name("Speaker", "_airplay", "_tcp", "local")) })
+		for _ = 1, 500 do
+			core:mdns_datagram(question)
+			core:mdns_datagram(elsewhere)
+			core:mdns_datagram("junk")
+		end
+		assert.are.equal(0, settled)
+		core:mdns_datagram(packets.thermostat({ instance = "Thermostat B", address = { 10, 0, 2, 181 },
+			txt = { "model=ONETOUCH", "brand=DK", "api_ver=1", "mac=00:00:5e:00:53:d2" } }))
+		assert.is_true(settled >= 1)
+		local seen = false
+		for _, row in pairs(core.disc.found) do
+			seen = seen or row.address == "10.0.2.181"
+		end
+		assert.is_true(seen)
+		assert.are.equal(0, #w.posts)
+	end)
+
 	it("reads a wall press as a manual change and shows it", function()
 		local w, core = running()
 		w.th.heatSetpoint = 20.6 -- 69 °F at the wall

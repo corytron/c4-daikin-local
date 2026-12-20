@@ -25,7 +25,7 @@ files["src/daikin_local/driver.lua"] = {
 		"OnDriverInit", "OnDriverLateInit", "OnDriverDestroyed", "OnDriverRemovedFromProject",
 		"ExecuteCommand", "OnPropertyChanged", "ReceivedFromProxy", "OnBindingChanged", "OnBindingValidate",
 		"OnSystemEvent", "TestCondition", "ReceivedFromNetwork", "OnNetworkBindingChanged", "OnWatchedVariableChanged",
-		"OnConnectionStatusChanged", "OnServerDataIn",
+		"OnConnectionStatusChanged", "OnServerDataIn", "OnServerStatusChanged",
 	},
 }
 

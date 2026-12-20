@@ -20,6 +20,7 @@ is no release yet.
 - A driver skeleton, **Smarter Daikin One Thermostat**: it loads in Composer and shows its version and its Documentation tab, and does nothing else yet. The repository is run as the author's other Control4 drivers are: CI, the Release workflow, signed packages and issue forms (#10).
 - A first working build, loaded on a controller once as a test device and not yet pointed at a thermostat: the driver finds Daikin One Touch thermostats on the network or takes a typed address, shows the temperature, mode, state, humidity and your heat and cool targets in Navigator, sends a target changed in Control4 to the thermostat, follows a change made at the wall, and with room sensors bound shifts the thermostat's setpoints so the average of the rooms reaches your target. Presets, the schedule and hold come next (#40, #57, #58, #65).
 - With Debug Mode On the log says what the driver saw: each poll that changed something (the changed values only), each room sensor report, and with every write the average and the thermostat's reading it was decided on. A quiet house still logs nothing per poll (#63).
+- Found Thermostats now fills by itself on a controller. The thermostat answers the search only as a broadcast to the mDNS port, which the first build's network connection could not hear; the driver now listens on that port and ignores the other devices' traffic there. Connection Status says how many thermostats were found, and Debug Mode and the status rows are at the top of the Properties page (#67).
 
 ### Known limits
 

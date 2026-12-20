@@ -55,6 +55,7 @@ status.NAMES = {
 		status = "Status", model = "Model", firmware = "Firmware", api = "API Version", mac = "MAC",
 		online = "Online", tstat = "Thermostat Reading", average = "Average", offset = "Offset",
 		device = "Device Setpoints", last_write = "Last Write", fresh = "Fresh Sensors",
+		connection = "Connection Status",
 	},
 	variables = {
 		average = "AVERAGE_TEMPERATURE", tstat = "THERMOSTAT_TEMPERATURE", offset = "CURRENT_OFFSET",
@@ -336,6 +337,7 @@ local function properties(self, app, p, poll, fresh)
 	local S, units = status.NAMES.status, poll and poll.units or 0
 	local info = app.disc:info()
 	self:prop(S.status, message(app, p, poll) or app.disc:status())
+	self:prop(S.connection, app.disc:status()) -- the search and the pin, whatever Status has to say (DF8)
 	self:prop(S.model, info.model or "")
 	self:prop(S.firmware, info.firmware or "")
 	self:prop(S.api, info.api_ver and tostring(info.api_ver) or "")

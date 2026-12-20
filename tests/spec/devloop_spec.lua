@@ -689,6 +689,23 @@ describe("common.devloop", function()
 			assert.truthy(last_report().error:find("boom", 1, true))
 		end)
 
+		it("refuses a bundle without driver.lua before any teardown, keeps polling and recovers (#67)", function()
+			start_synced()
+			local torn = 0
+			rawset(_G, "OnDriverDestroyed", function() torn = torn + 1 end)
+			local kept = server.files
+			server.version, server.files = "v2", {}
+			tick()
+			assert.same({ "reload_failed" }, events())
+			assert.truthy(last_report().error:find("no driver.lua", 1, true))
+			assert.equal(0, torn)
+			assert.equal(1, #c4.active_timers())
+			server.version, server.files = "v3", kept
+			tick()
+			assert.equal("reload", last_report().event)
+			assert.equal("v3", devloop.version())
+		end)
+
 		it("still loads the new code when OnDriverDestroyed raises, and says so", function()
 			start_synced()
 			rawset(_G, "OnDriverDestroyed", function() error("stuck") end)
