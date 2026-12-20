@@ -94,7 +94,12 @@ jobs:
 
       # dp3/driverpackager.py imports lxml; nothing else beyond the stdlib.
       - name: Install the packager's Python dependency (lxml)
+        # The runner image lists Microsoft's apt repository, which this step does not use; when it
+        # breaks (403, "no longer signed", 2026-12-20) apt-get update fails the job. Only Ubuntu's
+        # own python3-lxml is needed, so Microsoft's sources are dropped first.
         run: |
+          grep -rlZ packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null \
+            | xargs -0 -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y python3-lxml
 
