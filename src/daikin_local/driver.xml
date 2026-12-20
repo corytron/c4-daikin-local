@@ -31,6 +31,110 @@
 				<readonly>true</readonly>
 				<default></default>
 			</property>
+			<!-- Debug Mode and the status rows come first: a page of 109 rows does not scroll to its end on a small screen (#67). -->
+			<property>
+				<name>Debug Mode</name>
+				<type>LIST</type>
+				<items>
+					<item>Off</item>
+					<item>On</item>
+				</items>
+				<default>Off</default>
+			</property>
+			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
+				 builds (docs/dev-loop.md); development builds keep it. -->
+			<property>
+				<name>Dev Server</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+			</property>
+			<!-- DEV-ONLY END -->
+			<!-- Read-only status (design 6.3): Driver Status is the driver's own, the rest the core's. -->
+			<property>
+				<name>Status And Readings</name>
+				<type>LABEL</type>
+				<default>Status And Readings</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Driver Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Model</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Firmware</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>API Version</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>MAC</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Online</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Thermostat Reading</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Average</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Offset</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Device Setpoints</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Last Write</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Fresh Sensors</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
 			<!-- Connection (design 3.1: DF1 Found Thermostats, DF6 a typed address wins, DF8 the status). -->
 			<property>
 				<name>Connection</name>
@@ -872,109 +976,6 @@
 				<default></default>
 				<readonly>true</readonly>
 			</property>
-			<!-- Read-only status (design 6.3): Driver Status is the driver's own, the rest the core's. -->
-			<property>
-				<name>Status And Readings</name>
-				<type>LABEL</type>
-				<default>Status And Readings</default>
-				<readonly>false</readonly>
-			</property>
-			<property>
-				<name>Driver Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Model</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Firmware</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>API Version</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>MAC</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Online</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Thermostat Reading</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Average</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Offset</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Device Setpoints</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Last Write</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Fresh Sensors</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Debug Mode</name>
-				<type>LIST</type>
-				<items>
-					<item>Off</item>
-					<item>On</item>
-				</items>
-				<default>Off</default>
-			</property>
-			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
-				 builds (docs/dev-loop.md); development builds keep it. -->
-			<property>
-				<name>Dev Server</name>
-				<default></default>
-				<type>STRING</type>
-				<readonly>false</readonly>
-			</property>
-			<!-- DEV-ONLY END -->
 		</properties>
 		<!-- Composer actions (XML 30_actions/): the same names as the commands, so both reach the core alike. -->
 		<actions>
