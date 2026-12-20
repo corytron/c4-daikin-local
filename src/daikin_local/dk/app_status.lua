@@ -281,8 +281,12 @@ local function navigator(self, app, p, poll)
 		if poll.state then
 			self:ui("state", poll.state)
 		end
-		if poll.fan then
-			self:ui("fan", poll.fan)
+		local fan = app.fan_pick and app.fan_pick.fan -- a pick on its way is shown ahead of the poll (#73)
+		if fan == nil then
+			fan = poll.fan
+		end
+		if fan then
+			self:ui("fan", fan)
 		end
 		if poll.humidity then -- on with the first poll that carries it, never off again (K32)
 			self:ui("humidity", poll.humidity)

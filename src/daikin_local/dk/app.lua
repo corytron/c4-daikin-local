@@ -49,8 +49,8 @@
 --   core:user_target(heat_cC or nil, cool_cC or nil)   a change from Navigator or programming; nil keeps it.
 --                                  Refused (logged) until the engine has processed a poll: no targets yet
 --   core:set_mode(m)               m: the API's mode, 0 off, 1 heat, 2 cool, 3 auto, 4 emergency heat
---   core:set_fan(f)                0 auto, 1 on, 2 circulate: refused (see "Not built" below); ui.fan(current) is
---                                  sent again at once so Navigator snaps back
+--   core:set_fan(f)                0 auto, 1 on, 2 circulate: written as the fan key alone (section 6.1). ui.fan(f)
+--                                  is sent at once; a change that fails sends the thermostat's fan again
 --   core:sensor_report(slot, value, scale, info)   scale "C", "F" or "F10" (tenths of °F); converted to cC (SG3).
 --                                  info is reserved, optional and ignored: { last_known = bool, timestamp = seconds }
 --   core:sensor_occupancy(slot, bool)
@@ -64,8 +64,6 @@
 -- Writes: the client asks again, as each write leaves its queue, whether writes are allowed (dk.client may_write),
 -- so a write waiting when identity falls in doubt or another thermostat is picked never goes out (DF9, E7).
 -- Not built (owner, 2026-12-19): presets, schedule and hold (section 6.2); one sensor set, "all".
--- Not built: fan writes. dk.client's /control body carries no fan key and the engine owns every write, so
--- set_fan is logged and refused (local/app-build-notes.md).
 
 local sensors = require("dk.sensors")
 local client = require("dk.client")
@@ -314,6 +312,10 @@ function App:on_poll(poll)
 	self.disc:poll_result(true, poll)
 	self:settings_seen(poll)
 	self.poll = poll
+	if self.fan_pick and self.fan_pick.answered then -- the poll after a fan write: the thermostat's fan is shown
+		self.fan_pick = nil
+		self.status:forget_one("ui.fan")
+	end
 	local allowed, why = self.disc:writes_allowed()
 	-- §5.2 tick: the reading of a poll the engine processes, none from one it does not.
 	local tstat = allowed and poll.tstat or nil
