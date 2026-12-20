@@ -800,6 +800,173 @@ describe("dk.client queue", function()
 	end)
 end)
 
+describe("dk.client fan", function()
+	local function fan_harness(opts)
+		local fans = {}
+		local o = { on_fan = function(result, reason, fan) fans[#fans + 1] = { result, reason, fan } end }
+		for k, v in pairs(opts or {}) do o[k] = v end
+		local h = harness(o)
+		h.fans = fans
+		h.c:start()
+		h.good()
+		return h
+	end
+
+	it("formats the fan key alone and refuses what is no fan value", function()
+		assert.equal("fan=0", client.format_fan(0))
+		assert.equal("fan=2", client.format_fan(2))
+		for _, bad in ipairs({ 3, -1, 1.5, "1", false }) do
+			assert.is_nil((client.format_fan(bad)))
+		end
+		assert.is_nil((client.format_fan(nil)))
+	end)
+
+	it("sends a fan change after the settle time, alone, and polls after it", function()
+		local h = fan_harness()
+		assert.equal("queued", h.c:set_fan(1))
+		assert.equal(1, #h.reqs)
+		h.clock.advance(2.1)
+		assert.same({ "POST", "/control", "fan=1" }, { h.last().method, h.last().path, h.last().body })
+		h.answer(200, "")
+		assert.same({ { "ok", nil, 1 } }, h.fans)
+		assert.equal(0, #h.writes) -- the engine's writes hear nothing of it
+		h.clock.advance(3.1)
+		assert.same({ "GET", "/query/info" }, { h.last().method, h.last().path })
+	end)
+
+	it("keeps only the newest fan change that has not gone out", function()
+		local h = fan_harness()
+		assert.equal("queued", h.c:set_fan(1))
+		assert.equal("replaced", h.c:set_fan(2))
+		h.clock.advance(2.1)
+		assert.equal("fan=2", h.last().body)
+		h.answer(200, "")
+		assert.same({ { "ok", nil, 2 } }, h.fans)
+		h.clock.advance(60)
+		local posts = 0
+		for _, r in ipairs(h.reqs) do
+			posts = posts + (r.method == "POST" and 1 or 0)
+		end
+		assert.equal(1, posts)
+	end)
+
+	it("sends the engine's write first and spaces the fan change after it", function()
+		local h = fan_harness()
+		h.c:set_fan(1)
+		h.c:write({ heat = 2000, cool = 2220 })
+		h.clock.advance(2.1)
+		assert.equal("heatSetpoint=20.0&coolSetpoint=22.2", h.last().body)
+		local first = h.last().at
+		h.answer(200, "")
+		h.clock.advance(3.1)
+		assert.equal("fan=1", h.last().body)
+		assert.truthy(h.last().at >= first + 3)
+		h.answer(200, "")
+		assert.same({ { result = "ok" } }, h.writes)
+		assert.same({ { "ok", nil, 1 } }, h.fans)
+	end)
+
+	it("reports a refused and a failed fan change", function()
+		local h = fan_harness()
+		h.c:set_fan(1)
+		h.clock.advance(2.1)
+		h.answer(200, '{"error":true,"reason":"busy"}')
+		assert.same({ { "refused", "busy", 1 } }, h.fans)
+		h.clock.advance(10)
+		h.good()
+		h.c:set_fan(2)
+		h.clock.advance(5)
+		assert.equal("fan=2", h.last().body)
+		h.answer(500, "")
+		assert.equal("failed", h.fans[2][1])
+	end)
+
+	it("sends no fan change when writes are not allowed, before the first poll, offline or stopped", function()
+		local allowed = false
+		local h = fan_harness({ may_write = function() return allowed end })
+		h.c:set_fan(1)
+		h.clock.advance(5)
+		assert.same({ { "failed", "not allowed", 1 } }, h.fans)
+		for _, r in ipairs(h.reqs) do
+			assert.equal("GET", r.method)
+		end
+		local fresh = harness()
+		fresh.c:start()
+		assert.same({ nil, "the thermostat is offline" }, { fresh.c:set_fan(1) })
+		h.c:stop()
+		assert.same({ nil, "the client is stopped" }, { h.c:set_fan(1) })
+	end)
+
+	-- E12: the return write at removal has 5 s; a fan change picked just before must not take its turn.
+	it("never sends a waiting fan change ahead of a waiting engine write", function()
+		local h = fan_harness()
+		h.c:set_fan(1)
+		h.clock.advance(0.5)
+		h.c:write({ heat = 2000, cool = 2220 })
+		h.clock.advance(1.6) -- the fan's own settle time is over, the write's is not
+		assert.equal("GET", h.last().method)
+		h.clock.advance(0.5)
+		assert.equal("heatSetpoint=20.0&coolSetpoint=22.2", h.last().body)
+		h.answer(200, "")
+		h.clock.advance(3.1)
+		assert.equal("fan=1", h.last().body)
+	end)
+
+	it("spaces an engine write after a fan change as after a write", function()
+		local h = fan_harness()
+		h.c:set_fan(1)
+		h.clock.advance(2.1)
+		assert.equal("fan=1", h.last().body)
+		h.answer(200, "")
+		local ended = h.clock.t
+		h.c:write({ heat = 2000, cool = 2220 })
+		local sent = #h.reqs
+		h.clock.advance(2.5) -- settled, but inside the gap between writes
+		assert.equal(sent, #h.reqs)
+		h.clock.advance(1)
+		assert.equal("heatSetpoint=20.0&coolSetpoint=22.2", h.last().body)
+		assert.truthy(h.last().at >= ended + 3)
+	end)
+
+	it("drops a waiting fan change when the thermostat goes offline, and answers one in flight at a stop", function()
+		local h = fan_harness({ fail_limit = 1 })
+		h.c:set_fan(1)
+		local sent = #h.reqs
+		h.c:poll_now()
+		h.clock.advance(1.1) -- the gap after the last request
+		assert.equal(sent + 1, #h.reqs)
+		h.last().done(nil, nil, "timeout", "timeout") -- the poll fails: offline
+		assert.same({ { "failed", "the thermostat is offline", 1 } }, h.fans)
+		h.clock.advance(60)
+		for _, r in ipairs(h.reqs) do
+			assert.equal("GET", r.method)
+		end
+		local g = fan_harness()
+		g.c:set_fan(2)
+		g.clock.advance(2.1)
+		assert.equal("fan=2", g.last().body)
+		g.c:stop()
+		assert.same({ { "failed", "the client is stopped", 2 } }, g.fans)
+		g.c:start()
+		g.good()
+		g.clock.advance(60)
+		local posts = 0
+		for _, r in ipairs(g.reqs) do
+			posts = posts + (r.method == "POST" and 1 or 0)
+		end
+		assert.equal(1, posts) -- nothing stale is sent after a restart
+	end)
+
+	it("drops a waiting fan change when the client stops", function()
+		local h = fan_harness()
+		h.c:set_fan(1)
+		h.c:stop()
+		assert.same({ { "failed", "the client is stopped", 1 } }, h.fans)
+		h.clock.advance(60)
+		assert.equal(1, #h.reqs)
+	end)
+end)
+
 describe("dk.client after review", function()
 	it("names the write each answer belongs to, and whether a newer one has been asked since", function()
 		local h = harness({ settle = 0 })

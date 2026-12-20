@@ -689,13 +689,70 @@ describe("dk.app", function()
 			assert.are.equal(2, w.count(E.missing))
 		end)
 
-		it("sends the fan again after refusing set_fan, so Navigator snaps back", function()
+		-- A fan change from Control4 (section 6.1): the fan key alone, no setpoint and no mode with it.
+		it("writes a fan change as the fan key alone and shows the fan the next poll carries", function()
+			local w, core = running()
+			core:set_fan(1)
+			assert.are.equal(0, #w.posts) -- it waits as a write does
+			w.advance(10)
+			assert.are.same({ "fan=1" }, w.posts)
+			assert.are.same({ 1 }, w.ui.fan)
+			assert.are.equal(1, w.th.fan)
+		end)
+
+		it("sends one fan write for several quick changes, the last one", function()
+			local w, core = running()
+			core:set_fan(1)
+			core:set_fan(2)
+			core:set_fan(0)
+			core:set_fan(2)
+			w.advance(10)
+			assert.are.same({ "fan=2" }, w.posts)
+		end)
+
+		it("sends the fan again when a fan change cannot be written, so Navigator snaps back", function()
 			local w, core = running()
 			local before = w.ui_calls.fan
-			core:set_fan(1)
+			core:set_fan(7) -- no such fan
 			assert.are.equal(before + 1, w.ui_calls.fan)
 			assert.are.same({ 0 }, w.ui.fan)
+			w.refuse = "busy"
+			core:set_fan(1)
+			w.advance(10)
+			assert.are.same({ "fan=1" }, w.posts)
+			assert.are.same({ 0 }, w.ui.fan) -- refused by the thermostat: back to what it holds
+			assert.is_true(w.ui_calls.fan >= before + 2)
+		end)
+
+		it("tells Navigator the thermostat's fan after a write it accepted and did not apply", function()
+			local w, core = running()
+			w.ignore_writes = true
+			local before = w.ui_calls.fan
+			core:set_fan(1)
+			w.advance(10)
+			assert.are.same({ "fan=1" }, w.posts)
+			assert.are.equal(before + 1, w.ui_calls.fan)
+			assert.are.same({ 0 }, w.ui.fan)
+		end)
+
+		it("writes no fan change before a poll is processed", function()
+			local w, core = running()
+			core.processed = false
+			local before = w.ui_calls.fan
+			core:set_fan(1)
+			w.advance(1)
 			assert.are.equal(0, #w.posts)
+			assert.are.equal(before + 1, w.ui_calls.fan)
+		end)
+
+		it("writes no fan change while writes are stopped", function()
+			local w, core = running()
+			core.hold_writes = true
+			local before = w.ui_calls.fan
+			core:set_fan(1)
+			w.advance(10)
+			assert.are.equal(0, #w.posts)
+			assert.are.equal(before + 1, w.ui_calls.fan)
 		end)
 
 		it("accepts a reserved fourth argument to sensor_report", function()

@@ -180,6 +180,7 @@ function M.methods(App, guarded)
 			on_poll = self:cb("poll", App.on_poll),
 			on_bad_poll = self:cb("bad poll", App.on_bad_poll),
 			on_write = self:cb("write answer", App.on_write),
+			on_fan = self:cb("fan answer", function(app, ...) return app:_on_fan(...) end),
 			on_online = self:cb("online", App.on_online),
 			log = function(level, text)
 				self:log(level, "%s", text)
@@ -434,13 +435,49 @@ function M.methods(App, guarded)
 	end
 	A.set_mode = guarded("set_mode", A._set_mode)
 
-	function A:_set_fan(f)
-		self:log("warn", "set_fan(%s): fan writes are not built (the engine owns every write)", tostring(f))
+	-- Navigator is told the thermostat's fan again, even though unchanged: it snaps back.
+	function A:_fan_back()
 		local fan = self.poll and self.poll.fan
 		if fan ~= nil then
 			self.status:forget_one("ui.fan")
-			self.status:ui("fan", fan) -- sent again even though unchanged: Navigator snaps back
+			self.status:ui("fan", fan)
 		end
+	end
+
+	-- A fan change from Control4 (section 6.1): a person's act, sent as it is, the fan key alone. The engine
+	-- neither sends nor reads the fan; what stops a write stops this too (may_write, DF9, section 7).
+	function A:_set_fan(f)
+		self:clock()
+		f = tonumber(f)
+		local answer, why
+		if not self.client or not self.running then
+			why = "the driver is not running"
+		elseif not self.processed then
+			why = "no poll of the thermostat is processed yet" -- as a target change is refused
+		else
+			local ok, reason = self:may_write()
+			if ok then
+				answer, why = self.client:set_fan(f)
+			else
+				why = reason or "writes are not allowed now"
+			end
+		end
+		if not answer then
+			self:log("warn", "set_fan(%s) refused: %s", tostring(f), tostring(why))
+			return self:_fan_back()
+		end
+		self:log("info", "fan write %s", tostring(f))
+	end
+
+	function A:_on_fan(result, reason, f)
+		if result == "ok" then
+			-- The poll that follows the write carries the fan: it is sent to Navigator changed or not, so a
+			-- thermostat that answered ok and kept its fan does not leave Navigator on the pick.
+			self.status:forget_one("ui.fan")
+			return
+		end
+		self:log("warn", "fan write %s %s (%s)", tostring(f), tostring(result), tostring(reason))
+		self:_fan_back()
 	end
 	A.set_fan = guarded("set_fan", A._set_fan)
 

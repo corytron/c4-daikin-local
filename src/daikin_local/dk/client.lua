@@ -36,6 +36,10 @@
 --   })
 --   c:start()            polls now, then every `interval` s after the last poll ended
 --   c:poll_now()         folds into a poll already waiting; one in flight gets one more after it
+--   c:set_fan(fan)       -> "queued" | "replaced" | nil, reason; a person's fan change (0 auto, 1 on,
+--                        2 circulate), sent as the fan key alone and answered through
+--                        on_fan(result, reason, fan). It waits and is spaced as a write is, never goes
+--                        ahead of a write that waits, and the engine's on_write hears nothing of it
 --   c:write(send)        -> "queued" | "replaced" | nil, reason; a write that has not gone out is
 --                        replaced whole by the newer one, and only the write that goes out answers
 --   c:identity(fn)       fn(info) or fn(nil, reason); asks made together share one `GET /`
@@ -278,6 +282,15 @@ function client.format_control(send)
 	return body
 end
 
+-- The form body of POST /control for a fan change alone (section 6.1): the keys left out keep their values
+-- (section 2.1), so no setpoint and no mode travels with it. Daikin's fan values: 0 auto, 1 on, 2 circulate.
+function client.format_fan(fan)
+	if not small_int(fan, 0, 2) then
+		return nil, "fan " .. tostring(fan) .. " is not 0 to 2"
+	end
+	return "fan=" .. fan
+end
+
 -- The answer of POST /control (section 2.1, E4): "ok" for an empty 2xx or error: false,
 -- "refused" with the reason for error: true, "failed" with why for anything else, "Too many requests" included.
 local function too_many(reason)
@@ -325,6 +338,7 @@ function client.new(opts)
 		_transport = opts.transport, _now = opts.now, _after = opts.after, _decode = opts.decode,
 		_on = {
 			poll = opts.on_poll, bad_poll = opts.on_bad_poll, write = opts.on_write, online = opts.on_online,
+			fan = opts.on_fan,
 		},
 		_log = opts.log, _may_write = opts.may_write,
 		_stopped = true, _seq = 0, _wseq = 0, _ident = {}, _req_fails = 0, _backoff = 0, _poll_fails = 0,
@@ -391,6 +405,11 @@ local function set_online(self, online)
 			self._write = nil
 			emit(self, "write", "failed", "the thermostat is offline", seq, seq == self._wseq)
 		end
+		if not online and self._fan then
+			local fan = self._fan.fan
+			self._fan = nil
+			emit(self, "fan", "failed", "the thermostat is offline", fan)
+		end
 	end
 end
 
@@ -450,6 +469,23 @@ local function write_done(self, now, status, body, err, detail, seq)
 	emit(self, "write", result, reason, seq, seq == self._wseq)
 end
 
+-- A fan change's answer: paced and followed by a poll as a write is; the engine hears nothing of it.
+local function fan_done(self, now, status, body, err, detail, fan)
+	self._last_write_end = now
+	self._due_poll = min(self._due_poll or math.huge, now + self.poll_after_write)
+	local result, reason
+	if err then
+		result, reason = "failed", detail or err
+	else
+		result, reason = client.classify_write(status, body, self._decode)
+	end
+	judge_pace(self, result == "failed" or too_many(reason))
+	if result ~= "ok" then
+		say(self, "warn", "dk.client: fan write %s: %s", result, reason)
+	end
+	emit(self, "fan", result, reason, fan)
+end
+
 local function identity_done(self, waiting, status, body, err, detail)
 	local info, reason, slow
 	if err then
@@ -482,6 +518,8 @@ local function finish(self, entry, status, body, err, detail)
 		poll_done(self, now, status, body, err, detail)
 	elseif entry.kind == "write" then
 		write_done(self, now, status, body, err, detail, entry.seq)
+	elseif entry.kind == "fan" then
+		fan_done(self, now, status, body, err, detail, entry.fan)
 	else
 		identity_done(self, entry.waiting, status, body, err, detail)
 	end
@@ -514,7 +552,13 @@ pump = function(self)
 	end
 	local now = self._now()
 	local free = self._last_end and (self._last_end + self.gap + self._backoff) or now
-	local w_at, i_at, p_at
+	local w_at, f_at, i_at, p_at
+	if self._fan then -- a fan change waits and is spaced as a write is; the engine's write goes first
+		f_at = max(free, self._fan.queued_at + self.settle)
+		if self._last_write_end then
+			f_at = max(f_at, self._last_write_end + self.write_gap)
+		end
+	end
 	if self._write then
 		w_at = max(free, self._write.queued_at + self.settle)
 		if self._last_write_end then
@@ -526,6 +570,9 @@ pump = function(self)
 	end
 	if self._due_poll then
 		p_at = max(free, self._due_poll)
+	end
+	if w_at and f_at then
+		f_at = max(f_at, w_at + EPS) -- never ahead of an engine write that waits: E12's return write has 5 s
 	end
 	if w_at and w_at <= now + EPS then
 		local w = self._write
@@ -540,6 +587,19 @@ pump = function(self)
 		end
 		return start_request(self, { kind = "write", seq = w.seq }, "POST", client.PATHS.control, w.body)
 	end
+	if f_at and f_at <= now + EPS then
+		local f = self._fan
+		self._fan = nil
+		if self._may_write then
+			local ok, allowed = pcall(self._may_write)
+			if not (ok and allowed) then -- DF9: the same gate as a write
+				say(self, "warn", "dk.client: fan write dropped: not allowed")
+				emit(self, "fan", "failed", "not allowed", f.fan)
+				return pump(self)
+			end
+		end
+		return start_request(self, { kind = "fan", fan = f.fan }, "POST", client.PATHS.control, f.body)
+	end
 	if i_at and i_at <= now + EPS then
 		local waiting = self._ident
 		self._ident = {}
@@ -549,7 +609,7 @@ pump = function(self)
 		self._due_poll = nil
 		return start_request(self, { kind = "poll" }, "GET", client.PATHS.info, nil)
 	end
-	local soonest = min(w_at or math.huge, i_at or math.huge, p_at or math.huge)
+	local soonest = min(w_at or math.huge, f_at or math.huge, i_at or math.huge, p_at or math.huge)
 	if soonest < math.huge then
 		arm(self, soonest - now)
 	end
@@ -570,14 +630,21 @@ function Client:stop()
 	self._stopped = true
 	cancel(self._timer)
 	self._timer, self._timer_seq = nil, nil
-	if self._inflight then
-		cancel(self._inflight.guard)
+	local flying = self._inflight
+	if flying then
+		cancel(flying.guard)
 		self._inflight = nil
 	end
-	local write, waiting = self._write, self._ident
-	self._write, self._due_poll, self._ident = nil, nil, {}
+	local write, waiting, fan = self._write, self._ident, self._fan
+	self._write, self._due_poll, self._ident, self._fan = nil, nil, {}, nil
 	if write then
 		emit(self, "write", "failed", "the client is stopped", write.seq, write.seq == self._wseq)
+	end
+	if flying and flying.kind == "fan" then -- its answer will be dropped unread: whoever asked is told
+		emit(self, "fan", "failed", "the client is stopped", flying.fan)
+	end
+	if fan then
+		emit(self, "fan", "failed", "the client is stopped", fan.fan)
 	end
 	for _, fn in ipairs(waiting) do
 		pcall(fn, nil, "the client is stopped")
@@ -614,6 +681,30 @@ function Client:write(send)
 	end
 	pump(self)
 	return answer, self._wseq
+end
+
+-- A fan change asked by a person (section 6.1): "queued" or "replaced", else nil and why. One waits at a time,
+-- the newest; on_fan(result, reason, fan) answers the one that went out or was dropped.
+function Client:set_fan(fan)
+	if self._stopped then
+		return nil, "the client is stopped"
+	end
+	local body, why = client.format_fan(fan)
+	if not body then
+		return nil, why
+	end
+	if self._online ~= true then -- section 7: nothing is sent to a thermostat that has not answered
+		return nil, "the thermostat is offline"
+	end
+	local answer = "queued"
+	if self._fan then
+		self._fan.body, self._fan.fan = body, fan
+		answer = "replaced"
+	else
+		self._fan = { body = body, fan = fan, queued_at = self._now() }
+	end
+	pump(self)
+	return answer
 end
 
 function Client:identity(fn)
