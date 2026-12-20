@@ -283,7 +283,8 @@ function OnDriverDestroyed(strDIT)
 	log("info", "driver stopping (%s)", tostring(strDIT or "removed"))
 	to_app("stop")
 	if recheck then pcall(recheck.Cancel, recheck) end
-	if devloop then pcall(devloop.stop) end
+	-- The dev loop is not stopped here: a reload calls this before it loads the new code, and a loop stopped here
+	-- stays stopped when that code fails to load (seen on a controller, #67; docs/dev-loop.md).
 end
 
 -- Deleted from the project (K12, design 4.7 E12): the core's remove() sends one best-effort write of the targets
