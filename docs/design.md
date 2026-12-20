@@ -119,9 +119,9 @@ Rules (D21): enumeration is GET-only; never request a path that reads like an ac
 | P19 | An inventory read at the wall, no writes: demand response enrolled or not, Daikin remote sensors, the auxiliary heat source and its differential, a lock PIN (T17, T31, T38) | §7, §4.7 E5 |
 | P20 | With the screen locked: does `/control` apply, and what does it answer? (T21) | §4.7 E4 |
 | P21 | With a setpoint written between two whole °F (20.3 °C is 68.5 °F): what does the wall show, and where does one press up land? | §4.1 fine grid, D30 |
-| P21 | Can the Local API switch the thermostat's schedule off? **Measured: not by name** (§2.1). Whether an ordinary setpoint write switches a running schedule off, as a cloud write does, was left untested by the owner's decision: the schedule is documented as a requirement instead (D27) | D27 |
+| P22 | Can the Local API switch the thermostat's schedule off? **Measured: not by name** (§2.1). Whether an ordinary setpoint write switches a running schedule off, as a cloud write does, was left untested by the owner's decision: the schedule is documented as a requirement instead (D27) | D27 |
 
-P14 to P20 came from the edge-case research; P21 from D30. In each, the wall steps (deadband, units, restart, Away, lock) are the owner's hands; the probe only reads, except the documented setpoint writes of P15, P18, P20 and P21.
+P14 to P20 came from the edge-case research; P21 from D30; P22 from D27. In each, the wall steps (deadband, units, restart, Away, lock) are the owner's hands; the probe only reads, except the documented setpoint writes of P15, P18, P20 and P21.
 
 ### 2.1 Measured so far (2026-12-18, reads only, firmware 4.1.6; #2)
 
@@ -144,9 +144,10 @@ Write tests the same day, with the owner in the room (documented keys only; the 
 - The thermostat's own schedule is off on this unit (read at the wall by the owner), which is the state the driver requires (D4); so P4 has no hold or schedule to disturb here.
 - Reads every 2 s for 10 minutes, with the writes above among them: 300 reads, none refused (P8, in part).
 
-- **An unknown key is refused**: `scheduleEnabled=true`, sent with the owner's go-ahead to `/control` and to `/settings`, got HTTP 200 with `error: true` and "Invalid request parameters", and nothing changed. A JSON body is not read at all ("Request body cannot be empty"): only form-encoded bodies are (P5, P21).
+- **An unknown key is refused**: `scheduleEnabled=true`, sent with the owner's go-ahead to `/control` and to `/settings`, got HTTP 200 with `error: true` and "Invalid request parameters", and nothing changed. A JSON body is not read at all ("Request body cannot be empty"): only form-encoded bodies are (P5, P22).
 - **Inventory (P19), from the owner**: the system has auxiliary (backup) heat, which matches `availableModes` listing emergency heat. So the upward step cap of §4.7 E5 applies to this house. Its differential is not read yet.
 - **`state` 4 with `fanState` 1 is the fan running alone.** With `fan` 2 (circulate) it ran at the top of two hours in a row for about 8 minutes, with the mode and the setpoints unchanged. It is not a call for heat or cool and not a fault (T36).
+- **`fan` is the thermostat's circulate air setting** (owner, 2026-12-20): with `fan` 2 Daikin's phone app shows circulate air "on a schedule" (the hourly run above), `fan` 0 and 1 are taken to be its "off" and "always on", by elimination and not seen there. The three are named Auto, On and Circulate in Control4 (§6.1). One clean, the three-hour high-speed run, is a separate setting and is not in the Local API.
 - **The installer settings** (for the rest of P19: the auxiliary heat differential, lockouts) are behind "dealer edit", which shows its own code behind the information icon and then opens the installer set-up menu, not a settings list (Daikin's One Touch training module). It is left by "complete set-up". The owner went in and out once; every value the API reports was the same afterwards. Read only in there, and say so before asking.
 - **A two-hour read-only watch at 30 s** (240 reads): every one answered, in 12 to 157 ms (median 30, 95th percentile 98). `spaceTemp` moves in steps of 0.1 °C only, and two changes were never closer than 60 s (median 120 s), so the reading is in tenths and refreshed about once a minute. The 30 s poll of D11 is tolerated (P7, P8).
 
