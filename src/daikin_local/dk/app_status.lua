@@ -274,7 +274,11 @@ local function navigator(self, app, p, poll)
 	end
 	if poll then
 		self:ui("units", units)
-		self:ui("mode", poll.mode)
+		local mode = app.engine:requested_mode() -- a pick on its way is shown ahead of the poll (#75)
+		if mode == nil then
+			mode = poll.mode
+		end
+		self:ui("mode", mode)
 		if poll.available_modes then
 			self:ui("modes", poll.available_modes)
 		end
