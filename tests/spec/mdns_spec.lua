@@ -240,7 +240,8 @@ describe("dk.mdns", function()
 	end)
 
 	describe("the binding", function()
-		it("creates the connection once and connects MULTICAST on 5353", function()
+		-- The thermostat answers only by multicast to 5353, which a socket on its own port never hears (#67).
+		it("creates the connection once and connects UDP on 5353 with the socket's own port mirrored", function()
 			local c4 = fake.install_c4({})
 			local s = mdns.socket(6100, c4)
 			assert.is_true(s.open())
@@ -250,7 +251,10 @@ describe("dk.mdns", function()
 			assert.are.same({ { 6100, "224.0.0.251" } }, c4.calls_to("CreateNetworkConnection"))
 			local connects = c4.calls_to("NetConnect")
 			assert.are.equal(2, #connects)
-			assert.are.same({ 6100, 5353, "MULTICAST" }, { connects[1][1], connects[1][2], connects[1][3] })
+			assert.are.same({ 6100, 5353, "UDP" }, { connects[1][1], connects[1][2], connects[1][3] })
+			local options = c4.calls_to("NetPortOptions")
+			assert.are.equal(2, #options) -- before each connect
+			assert.are.same({ 6100, 5353, "UDP", { MIRROR_UDP_PORT = true } }, options[1])
 			assert.are.same({ { 6100, 5353, mdns.query() } }, c4.calls_to("SendToNetwork"))
 			assert.are.same({ { 6100, 5353 } }, c4.calls_to("NetDisconnect"))
 		end)
@@ -303,6 +307,28 @@ describe("dk.mdns", function()
 			assert.are.equal("closed", l:received(6100, 5353, P.thermostat()))
 		end)
 
+		-- A device that announces the service and is no thermostat: read, and spends the slice's budget (#67).
+		local FILL = P.thermostat({ instance = "Printer", host = "printer", txt = { "path=/" } })
+
+		-- On port 5353 the whole network's mDNS arrives: questions and answers about other services are told apart
+		-- unread and never use up what the thermostat's answer needs (seen on a controller, #67).
+		it("spends no budget on questions and on answers about other services", function()
+			local l = listener()
+			l:ask()
+			local question = P.packet({}, {}, { flags = 0, questions = 1,
+				question_bytes = P.name("_airplay", "_tcp", "local") .. P.u16(12) .. P.u16(1) })
+			local elsewhere = P.packet({ P.rr(P.name("_airplay", "_tcp", "local"), 12, 4500,
+				P.name("Speaker", "_airplay", "_tcp", "local")) })
+			for _ = 1, 3 * mdns.SLICE_DATAGRAMS do
+				assert.are.equal("query", l:received(6100, 5353, question))
+				assert.are.equal("other", l:received(6100, 5353, elsewhere))
+			end
+			assert.are.equal("answer", l:received(6100, 5353, P.thermostat()))
+			assert.are.equal(1, #heard)
+			-- The service spelled in capitals is still read.
+			assert.are.equal("answer", l:received(6100, 5353, (P.thermostat():gsub("_http", "_HTTP"))))
+		end)
+
 		it("hands accepted thermostats and goodbyes to on_heard; drops our own question", function()
 			local l = listener()
 			l:ask()
@@ -311,7 +337,7 @@ describe("dk.mdns", function()
 			assert.are.equal(1, #heard)
 			assert.are.equal("Thermostat A", heard[1].list[1].instance)
 			assert.are.equal("other", l:received(6100, 5353, P.packet({})))
-			assert.are.equal("unparsed", l:received(6100, 5353, "\0\0\132\0\0\0\0\1\0\0\0\0\5"))
+			assert.are.equal("unparsed", l:received(6100, 5353, "\0\0\132\0\0\0\0\1\0\0\0\0\5_http\4_tcp"))
 		end)
 
 		it("drops datagrams past the slice's budget, and reads again in the next slice (DF5)", function()
@@ -319,9 +345,9 @@ describe("dk.mdns", function()
 			l:ask()
 			local made
 			for _ = 1, mdns.SLICE_DATAGRAMS do
-				made = l:received(6100, 5353, P.packet({}))
+				made = l:received(6100, 5353, FILL)
 			end
-			assert.are.equal("other", made)
+			assert.are.equal("answer", made) -- read, and no thermostat
 			assert.are.equal("dropped", l:received(6100, 5353, P.thermostat()))
 			clock.advance(mdns.SLICE_MS)
 			assert.are.equal("answer", l:received(6100, 5353, P.thermostat()))
@@ -330,7 +356,7 @@ describe("dk.mdns", function()
 		it("spends a byte budget per slice (DF5)", function()
 			local l = listener()
 			l:ask()
-			local big = P.packet({}) .. string.rep("\0", 8000)
+			local big = FILL .. string.rep("\0", 8000)
 			local dropped = 0
 			for _ = 1, 20 do
 				if l:received(6100, 5353, big) == "dropped" then
@@ -366,7 +392,7 @@ describe("dk.mdns", function()
 			local got = 0
 			for _ = 1, 30 do
 				for _ = 1, mdns.SLICE_DATAGRAMS + 50 do
-					l:received(6100, 5353, P.packet({}))
+					l:received(6100, 5353, FILL)
 				end
 				heard = {}
 				l:received(6100, 5353, P.thermostat())
@@ -380,7 +406,7 @@ describe("dk.mdns", function()
 			local l = listener()
 			l:ask()
 			pin = "00005e0053d1"
-			local big = P.packet({}) .. string.rep("\0", 8900)
+			local big = FILL .. string.rep("\0", 8700)
 			for _ = 1, 20 do
 				l:received(6100, 5353, big)
 			end
@@ -396,7 +422,7 @@ describe("dk.mdns", function()
 			l:ask()
 			pin = "00:00:5E:00:53:D1"
 			for _ = 1, mdns.SLICE_DATAGRAMS do
-				l:received(6100, 5353, P.packet({}))
+				l:received(6100, 5353, FILL)
 			end
 			for _ = 1, mdns.PINNED_DATAGRAMS do
 				assert.are.equal("answer", l:received(6100, 5353, P.thermostat()))

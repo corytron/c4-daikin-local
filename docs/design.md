@@ -110,7 +110,7 @@ Rules (D21): enumeration is GET-only; never request a path that reads like an ac
 | P10 | Do local writes show in the Daikin app and the stock driver, and the reverse? | coexistence, Q9 |
 | P11 | What does `state` 0 mean? Does anything answer on UDP 10444? | state map |
 | P12 | Does moving one setpoint move the other (the thermostat keeping `setpointDelta`), in auto and outside it? **Measured** (§2.1): the API refuses, the wall pushes, and only in auto | §4 detection |
-| P13 | Does the thermostat answer a direct mDNS question, and how often does it announce unasked (the real interval, the record lifetime, a goodbye)? What does the TXT record show after a rename or with the Local API switched off? | §3.1 DF1, DF4, DF9 |
+| P13 | Answered in part (#67): it answers a direct question within 0.3 s, by multicast to port 5353 only, with PTR, SRV, TXT and A in one datagram and a record lifetime of 120 s. Still open: how often it announces unasked, and a goodbye. What does the TXT record show after a rename or with the Local API switched off? | §3.1 DF1, DF4, DF9 |
 | P14 | With the deadband set to 3 °F at the wall, then 4 °F: what does `setpointDelta` read? (its unit; T27) | §4.4 delta |
 | P15 | With the display in Celsius: which grid survives a write and a read-back, and what happens to the setpoints on the switch each way? (T26) | §4.7 E2 |
 | P16 | After a restart from the menu, and after the next firmware update: is the Local API still on, on the same port, with the same TXT keys? (T5, T6) | §3.1 DF11 |
@@ -171,7 +171,7 @@ Plain HTTP, no authentication, mDNS `_http._tcp.local.` with TXT keys `model`, `
 
 ### 3.1 Finding and following the thermostat (D23)
 
-The owner's rule (2026-12-18): the driver finds the thermostats on the network by mDNS, the dealer selects one, and an address change never needs a manual step. The Modern Forms fan driver already does this for its fans on the same controller (its `auto-discovery-design.md` AD1 to AD10 and `address-follow-design.md` F1 to F9, hardened by its security review); this driver takes those decisions and that mechanism (a multicast network binding to 224.0.0.251:5353, measured there) with the differences below. No subnet scan, no vendor-prefix scan, no internet.
+The owner's rule (2026-12-18): the driver finds the thermostats on the network by mDNS, the dealer selects one, and an address change never needs a manual step. The Modern Forms fan driver already does this for its fans on the same controller (its `auto-discovery-design.md` AD1 to AD10 and `address-follow-design.md` F1 to F9, hardened by its security review); this driver takes those decisions and that mechanism (a network binding to 224.0.0.251:5353, measured there) with the differences below. One difference was measured on a controller (#67): this thermostat answers every question by multicast to port 5353 and never to the asking port, so the driver's socket takes 5353 as its own port (a UDP connection with `MIRROR_UDP_PORT`); a `MULTICAST` connection, the fan driver's, sits on a port of its own and hears only devices that answer directly. Every mDNS datagram on the network then reaches the driver, dozens a second in bursts: questions, and answers that never name `_http._tcp`, are discarded unread and cost none of the reader's budgets. No subnet scan, no vendor-prefix scan, no internet.
 
 | # | Decision |
 |---|---|
@@ -187,7 +187,7 @@ The owner's rule (2026-12-18): the driver finds the thermostats on the network b
 | DF10 | **A different pick starts clean** (T1): §4.7 E7. A replaced thermostat is a new pick; the driver never moves the pin to another MAC by itself. |
 | DF11 | **Firmware and API version** (T5, T7): `firmware` and `api_ver` are shown, and a change is logged and fires an event. With an `api_ver` other than 1, reads go on while `/query/info` still has every required key, and writes stop until a click accepts that version. A missing required key is "API changed" and is handled as offline. The pinned MAC still announced while HTTP is refused reads "on the network, Local API not answering", with the wall setting to check. |
 
-Its lifecycle cases are rows T1 to T14 of [`edge-cases-daikin.md`](edge-cases-daikin.md), decided in the table above (§11). They are judged by the discovery module's fixture tests (a swap trace, a rename, a changed record), not by comfortsim: identity lies outside the engine. Whether the thermostat answers a direct mDNS question or only announces is a probe item (P13); DF9 is quick only if it answers.
+Its lifecycle cases are rows T1 to T14 of [`edge-cases-daikin.md`](edge-cases-daikin.md), decided in the table above (§11). They are judged by the discovery module's fixture tests (a swap trace, a rename, a changed record), not by comfortsim: identity lies outside the engine. The thermostat answers a direct mDNS question within a third of a second (P13, #67), so DF9 is quick. The Connection Status property shows the search and the pin: none found yet, how many were found, or the pin's state (DF8).
 
 ## 4. Comfort engine: exact semantics (D2, D6, D9, D10, D14)
 

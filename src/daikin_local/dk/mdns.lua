@@ -4,7 +4,8 @@
 --
 -- Ported from corytron/c4-modernforms-driver@8291e80 src/modernforms_fan/fan/discovery.lua (the question, the
 -- bounded reader, the address rules and the window's budgets) and that driver's driver.lua (the binding: one dynamic
--- network connection to 224.0.0.251:5353, MULTICAST). What changed: the service is `_http._tcp.local`; the TXT keys
+-- network connection to 224.0.0.251:5353; its type is not the fan driver's, see the binding below). What changed:
+-- the service is `_http._tcp.local`; the TXT keys
 -- kept are the thermostat's six (design section 2.1); any SRV port is taken (T6: 80 or 8081); record lifetimes and
 -- goodbyes (TTL 0) are read (T9); and the binding stays open between questions, because DF9 checks every
 -- announcement heard, not only the answers to the driver's own question. The budgets are spent per slice of time
@@ -86,6 +87,9 @@ local function build_query()
 end
 
 local QUERY = build_query()
+
+-- The service's first two labels as they stand on the wire, in lower case: what every answer about it contains.
+local SERVICE_BYTES = string.char(#SERVICE[1]) .. SERVICE[1] .. string.char(#SERVICE[2]) .. SERVICE[2]
 
 function mdns.query()
 	return QUERY
@@ -490,9 +494,21 @@ end
 -- The binding ------------------------------------------------------------------------------------------------------
 
 -- mdns.socket(binding, c4) -> { open, send, close } for mdns.listener: a dynamic network connection to the mDNS
--- group, created once (a second create after a reload may fail and is allowed to), connected MULTICAST on 5353, as
--- the fan driver's driver.lua makes it. c4 defaults to the global C4. Each function answers true or false, never
--- raises.
+-- group, created once in a run of the Lua (a create over a binding kept from the last run is allowed: Director
+-- answers it with a binding removed and the connection ONLINE), connected UDP on 5353 with MIRROR_UDP_PORT, so the
+-- socket's own port is 5353 too (API 32_serial_network_device/_25-NetPortOptions.md, _23-NetConnect.md). c4 defaults
+-- to the global C4. Each function answers true or false, never raises.
+--
+-- Why this type [verified: hardware, OS 3.4.2, the probe of dk/devcmds.lua, 2026-12-20, #67]. The thermostat
+-- answers every question by multicast to 224.0.0.251:5353 and never to the asking port, whether the question comes
+-- from 5353 or from another port. On the controller:
+--   MULTICAST, and UDP without the option: a socket on a port of its own. It hears the devices that answer a
+--     question directly (four on that network) and never the thermostat. MULTICAST with the option is the same.
+--   UDP with MIRROR_UDP_PORT: hears the group's traffic on 5353, the thermostat's answer 30 to 60 ms after the
+--     question. Director holds 5353 too (C4:PortInUse says so) and shares it.
+--   A UDP server on 5353 (C4:CreateServer) hears the same and names the sender; not used, one socket is enough.
+-- The price: every mDNS datagram on the network reaches ReceivedFromNetwork, about ten a second on that network.
+-- The listener's budgets per slice are what bound the work.
 function mdns.socket(binding, c4)
 	local created = false
 	local function director()
@@ -506,7 +522,8 @@ function mdns.socket(binding, c4)
 					pcall(d.CreateNetworkConnection, d, binding, GROUP)
 					created = true
 				end
-				d:NetConnect(binding, PORT, "MULTICAST")
+				d:NetPortOptions(binding, PORT, "UDP", { MIRROR_UDP_PORT = true })
+				d:NetConnect(binding, PORT, "UDP")
 			end)
 			return ok
 		end,
@@ -648,7 +665,8 @@ end
 
 -- received(binding, port, data, from): ReceivedFromNetwork for the discovery binding. Our own question echoed back,
 -- what is not DNS and, unread, every datagram after the slice's budget ran out are dropped. Returns what it made of
--- the datagram: "closed", "query", "dropped", "answer", "other" or "unparsed".
+-- the datagram: "closed", "query", "dropped", "answer", "other" or "unparsed". The slice's budgets are spent only
+-- on answers that name the service.
 function Listener:received(_binding, _port, data, _from)
 	if not self.is_open then
 		return "closed"
@@ -661,6 +679,21 @@ function Listener:received(_binding, _port, data, _from)
 	local size = type(data) == "string" and #data or 0
 	if size > MAX_DATAGRAM then
 		size = 0 -- parse refuses it unread ("large")
+	end
+	-- Before any budget (#67): on port 5353 every mDNS datagram of the network arrives, in bursts of dozens a
+	-- second, and nearly all of it is other devices' questions and answers about other services. A question (the
+	-- response bit clear) and an answer that never spells the service's labels are told apart without parsing and
+	-- cost no budget; a name is compressed only against an earlier spelling in the same datagram, so an answer
+	-- about the service spells it at least once.
+	if size >= 12 then
+		if data:byte(3) < 128 then
+			tally.query = tally.query + 1
+			return "query"
+		end
+		if not data:lower():find(SERVICE_BYTES, 1, true) then
+			tally.other = tally.other + 1
+			return "other"
+		end
 	end
 	local s = self:current_slice()
 	local over = spent(s, size)

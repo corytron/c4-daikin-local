@@ -433,6 +433,10 @@ function D:remember(rec)
 	if row and row.name ~= rec.name then
 		self:say("info", "Discovery: %s renamed \"%s\" to \"%s\"", tail(rec.mac), row.name, rec.name)
 	end
+	if not row then -- once per row: what the search found (#67)
+		self:say("info", "Discovery: found %s \"%s\" (%s) at %s", tail(rec.mac), tostring(rec.name), tostring(rec.model),
+			tostring(rec.address))
+	end
 	rec.seen_at, rec.goodbye_at = self:now(), nil
 	self.found[rec.mac] = rec
 	return rec
@@ -823,7 +827,11 @@ end
 function D:status()
 	local p = self.pin
 	if not p then
-		return "no thermostat picked"
+		local n = self:count()
+		if n == 0 then
+			return "no thermostat picked: none found on the network yet"
+		end
+		return string.format("no thermostat picked: %d found, choose one in Found Thermostats", n)
 	elseif p.address == "" then
 		return "no address: polling and following stopped"
 	end
