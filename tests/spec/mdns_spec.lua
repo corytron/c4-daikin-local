@@ -329,6 +329,32 @@ describe("dk.mdns", function()
 			assert.are.equal("answer", l:received(6100, 5353, (P.thermostat():gsub("_http", "_HTTP"))))
 		end)
 
+		it("reads an answer whose service name ends in a pointer to an earlier _tcp.local", function()
+			local l = listener()
+			l:ask()
+			local svc = "\5_http" .. P.pointer(17) -- 12 header octets, then \4_ipp: _tcp.local starts at 17
+			local instance = "\12Thermostat A" .. svc
+			local host = P.name("daikinone-thermostat-0053d1", "local")
+			local packet = P.packet({
+				P.rr(P.name("_ipp", "_tcp", "local"), 12, 4500, P.name("Printer", "_ipp", "_tcp", "local")),
+				P.rr(svc, 12, 4500, instance),
+				P.rr(instance, 33, 120, P.srv(80, host), 0x8001),
+				P.rr(instance, 16, 120, P.txt(P.TXT), 0x8001),
+			}, { P.rr(host, 1, 120, P.a(10, 0, 2, 180), 0x8001) })
+			assert.are.equal("answer", l:received(6100, 5353, packet))
+			assert.are.equal("Thermostat A", heard[1].list[1].instance)
+		end)
+
+		it("spends no budget on what is too short or too large to be an mDNS message", function()
+			local l = listener()
+			l:ask()
+			for _ = 1, 2 * mdns.SLICE_DATAGRAMS do
+				assert.are.equal("unparsed", l:received(6100, 5353, "\0\0\132\0"))
+				assert.are.equal("unparsed", l:received(6100, 5353, FILL .. string.rep("\0", mdns.MAX_DATAGRAM)))
+			end
+			assert.are.equal("answer", l:received(6100, 5353, P.thermostat()))
+		end)
+
 		it("hands accepted thermostats and goodbyes to on_heard; drops our own question", function()
 			local l = listener()
 			l:ask()

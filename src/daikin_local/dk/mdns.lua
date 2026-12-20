@@ -88,8 +88,9 @@ end
 
 local QUERY = build_query()
 
--- The service's first two labels as they stand on the wire, in lower case: what every answer about it contains.
-local SERVICE_BYTES = string.char(#SERVICE[1]) .. SERVICE[1] .. string.char(#SERVICE[2]) .. SERVICE[2]
+-- The service's first label as it stands on the wire, in lower case: what every answer about it contains. Only
+-- the first: the labels after it may be a pointer to an earlier spelling of `_tcp.local` in the same datagram.
+local SERVICE_BYTES = string.char(#SERVICE[1]) .. SERVICE[1]
 
 function mdns.query()
 	return QUERY
@@ -507,8 +508,9 @@ end
 --   UDP with MIRROR_UDP_PORT: hears the group's traffic on 5353, the thermostat's answer 30 to 60 ms after the
 --     question. Director holds 5353 too (C4:PortInUse says so) and shares it.
 --   A UDP server on 5353 (C4:CreateServer) hears the same and names the sender; not used, one socket is enough.
--- The price: every mDNS datagram on the network reaches ReceivedFromNetwork, about ten a second on that network.
--- The listener's budgets per slice are what bound the work.
+-- The price: every mDNS datagram on the network reaches ReceivedFromNetwork, ten to sixty a second on that network.
+-- A datagram that is no answer about the service costs a length check, one byte and one search (Listener:received),
+-- and nothing in the core (dk/app_start.lua, mdns_datagram); the budgets per slice bound the rest.
 function mdns.socket(binding, c4)
 	local created = false
 	local function director()
@@ -677,23 +679,22 @@ function Listener:received(_binding, _port, data, _from)
 		return "query"
 	end
 	local size = type(data) == "string" and #data or 0
-	if size > MAX_DATAGRAM then
-		size = 0 -- parse refuses it unread ("large")
+	if size < 12 or size > MAX_DATAGRAM then
+		tally.unparsed = tally.unparsed + 1 -- no DNS header, or larger than an mDNS message: unread, no budget
+		return "unparsed"
 	end
 	-- Before any budget (#67): on port 5353 every mDNS datagram of the network arrives, in bursts of dozens a
 	-- second, and nearly all of it is other devices' questions and answers about other services. A question (the
-	-- response bit clear) and an answer that never spells the service's labels are told apart without parsing and
-	-- cost no budget; a name is compressed only against an earlier spelling in the same datagram, so an answer
-	-- about the service spells it at least once.
-	if size >= 12 then
-		if data:byte(3) < 128 then
-			tally.query = tally.query + 1
-			return "query"
-		end
-		if not data:lower():find(SERVICE_BYTES, 1, true) then
-			tally.other = tally.other + 1
-			return "other"
-		end
+	-- response bit clear) and an answer that never spells the service's first label are told apart without parsing
+	-- and cost no budget; a name is compressed only against an earlier spelling in the same datagram, so an answer
+	-- about the service spells that label at least once.
+	if data:byte(3) < 128 then
+		tally.query = tally.query + 1
+		return "query"
+	end
+	if not data:lower():find(SERVICE_BYTES, 1, true) then
+		tally.other = tally.other + 1
+		return "other"
 	end
 	local s = self:current_slice()
 	local over = spent(s, size)
