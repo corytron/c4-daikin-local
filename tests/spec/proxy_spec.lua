@@ -225,7 +225,7 @@ describe("commands from Navigator and programming", function()
 		h.p:received("SET_FAN_MODE", { MODE = "On" })
 		h.p:received("SET_MODE_FAN", { MODE = "Auto" })
 		h.p:received("SET_MODE_FAN", { MODE = "High" })
-		-- The core refuses fan writes for now (app-interface-changes 7); this side still passes them.
+		-- The core writes them to the thermostat (design 6.1, #70); a name that is no fan mode stops here.
 		assert.same({ { "set_fan", 2 }, { "set_fan", 1 }, { "set_fan", 0 } }, h.calls)
 	end)
 
