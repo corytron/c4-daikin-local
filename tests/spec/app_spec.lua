@@ -324,6 +324,41 @@ describe("dk.app", function()
 		assert.are.equal("mode=0", w.posts[1])
 	end)
 
+	-- A mode pick is shown at once (#75): the mode the engine asked for stands in for the polled one.
+	it("shows a mode pick at once, ahead of the write", function()
+		local w, core = running()
+		core:set_mode(3)
+		assert.are.equal(0, #w.posts)
+		assert.are.same({ 3 }, w.ui.mode)
+		assert.are.equal(1, w.th.mode)
+		w.advance(10)
+		assert.is_truthy(w.posts[1]:find("mode=3", 1, true))
+		assert.are.equal(3, w.th.mode)
+		assert.are.same({ 3 }, w.ui.mode)
+		assert.is_nil(core.engine:requested_mode()) -- the poll showed it
+	end)
+
+	it("puts the thermostat's mode back when it refuses a mode change", function()
+		local w, core = running()
+		w.refuse = "no"
+		core:set_mode(3)
+		assert.are.same({ 3 }, w.ui.mode)
+		w.advance(10)
+		assert.are.equal(1, w.th.mode)
+		assert.are.same({ 1 }, w.ui.mode)
+	end)
+
+	it("puts the thermostat's mode back when a mode change is lost three times", function()
+		local w, core = running()
+		w.ignore_writes = true
+		core:set_mode(3)
+		assert.are.same({ 3 }, w.ui.mode)
+		w.advance(400)
+		assert.is_true(#w.posts >= 3)
+		assert.are.equal(1, w.th.mode)
+		assert.are.same({ 1 }, w.ui.mode)
+	end)
+
 	describe("start (section 4.4, E6, E15)", function()
 		local function restart(w, after_s, props)
 			w.core:stop()

@@ -846,6 +846,12 @@ function Engine:persisted()
 	}
 end
 
+-- The mode Control4 asked for and no poll has shown yet (req_mode), or nil. Read only: Navigator is shown it in
+-- place of the polled mode, so a pick shows at once and goes back when the change fails (section 6.1).
+function Engine:requested_mode()
+	return self.rq
+end
+
 -- The targets Control4 is shown [I9].
 function Engine:shown()
 	return { heat = self.uh, cool = self.uc }
