@@ -679,6 +679,37 @@ class ValidateHouseTest(unittest.TestCase):
                     self.assertTrue(found, "%s=%r should fail" % (key, value))
                     self.assertTrue(any(key in p for p in found), found)
 
+    def test_debug_window(self):
+        """Owner 2026-12-19 (#63): Debug Mode On on the house for a window with a last day, at most 31 days
+        ahead; validation fails once the day has passed, so the window is not forgotten."""
+        today = deploy.datetime.date(2026, 12, 19)
+
+        def problems(**overrides):
+            return deploy.validate_house(deploy.parse_house(house_text(**overrides)), today=today)
+
+        self.assertEqual(problems(debug_mode="On", debug_until="2027-01-18"), [])
+        self.assertEqual(problems(debug_mode="On", debug_until="2026-12-19"), [])
+        self.assertEqual(problems(debug_mode="On", debug_until="2027-01-19"), [])
+        cases = {
+            "needs debug_until": dict(debug_mode="On"),
+            "at most 31 days": dict(debug_mode="On", debug_until="2027-01-20"),
+            "ended on 2026-12-18": dict(debug_mode="On", debug_until="2026-12-18"),
+            "must be a date": dict(debug_mode="On", debug_until="2027-02-30"),
+            "With debug_mode: Off": dict(debug_mode="Off", debug_until="2027-01-18"),
+        }
+        for text, overrides in cases.items():
+            with self.subTest(text=text):
+                found = problems(**overrides)
+                self.assertTrue(any(text.lower() in p.lower() for p in found), found)
+        for until in ("18-01-2027", "2027-1-18", "soon", ""):
+            with self.subTest(until=until):
+                self.assertTrue(problems(debug_mode="On", debug_until=until))
+
+    def test_debug_window_is_shown(self):
+        house = deploy.parse_house(house_text(debug_mode="On", debug_until="2027-01-18"))
+        self.assertEqual(deploy.debug_text(house), "On (until 2027-01-18)")
+        self.assertEqual(deploy.debug_text(deploy.parse_house(house_text())), "Off")
+
     def test_missing_and_unknown_keys(self):
         self.assertIn("missing key build", self.problems(build=None))
         self.assertIn("missing key debug_mode", self.problems(debug_mode=None))
@@ -697,7 +728,7 @@ class ValidateHouseTest(unittest.TestCase):
 
     def test_read_back_properties_are_driver_xml_properties(self):
         """The brief asks for Driver Version and Debug Mode on every device, and validate takes
-        debug_mode Off only: every driver declares both, Debug Mode as a LIST with the item Off."""
+        debug_mode Off, or On for a window: every driver declares both, Debug Mode as a LIST with both items."""
         paths = sorted(glob.glob(os.path.join(deploy.ROOT, "src", "*", "driver.xml")))
         if not paths:
             self.skipTest("no src/*/driver.xml in this checkout")
@@ -710,7 +741,9 @@ class ValidateHouseTest(unittest.TestCase):
                 self.assertIn(deploy.DEBUG_PROPERTY, declared)
                 debug = declared[deploy.DEBUG_PROPERTY]
                 self.assertEqual("LIST", (debug.findtext("type") or "").strip())
-                self.assertIn("Off", [(item.text or "").strip() for item in debug.iter("item")])
+                items = [(item.text or "").strip() for item in debug.iter("item")]
+                self.assertIn("Off", items)
+                self.assertIn("On", items)  # the debugging window of deploy/house.yaml (#63)
 
 
 # ---------------------------------------------------------------------------
