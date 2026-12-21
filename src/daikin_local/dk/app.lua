@@ -30,7 +30,8 @@
 --                                  temperature(cC or nil), setpoints(heat_cC, cool_cC), mode(m), modes(list),
 --                                  state(s), fan(f), humidity(h or nil), online(bool),
 --                                  limits(hmin, hmax, cmin, cmax), delta(cC), units(0 or 1), message(text or nil),
---                                  averaging(bool) (optional: called at start and whenever averaging changes).
+--                                  averaging(bool) (optional: called at start and whenever averaging changes),
+--                                  override(bool) (optional: the manual override, for hold; #90).
 --                                  No setpoints are sent before the engine has targets (a new install's first poll)
 --   Optional additions (local/app-interface-changes.md):
 --   env.new_transport()            -> another dk.transport-like object, for discovery's GET / at an address that
@@ -46,7 +47,9 @@
 --   core:stop()                    driver destroyed or updated: save, stop timers; immediate. start() may follow
 --   core:remove()                  removal from the project (E12): one write back to the person's targets, then
 --                                  stop when it is answered or after 5 s, whichever is first (best effort)
---   core:user_target(heat_cC or nil, cool_cC or nil)   a change from Navigator or programming; nil keeps it.
+--   core:user_target(heat_cC or nil, cool_cC or nil, clears)   a change from Navigator, programming, a preset or
+--                                  the schedule; nil keeps it. clears true (the schedule, hold off) also clears the
+--                                  manual override (#90).
 --                                  Refused (logged) until the engine has processed a poll: no targets yet
 --   core:set_mode(m)               m: the API's mode, 0 off, 1 heat, 2 cool, 3 auto, 4 emergency heat
 --   core:set_fan(f)                0 auto, 1 on, 2 circulate: written as the fan key alone (section 6.1). ui.fan(f)

@@ -272,6 +272,7 @@ local function navigator(self, app, p, poll)
 		local t = app.engine:shown()
 		self:ui("setpoints", t.heat, t.cool) -- the person's targets, never the shifted setpoints (I9)
 	end
+	self:ui("override", p.override and true or false) -- optional on the Control4 side: hold (#90)
 	if poll then
 		self:ui("units", units)
 		local mode = app.engine:requested_mode() -- a pick on its way is shown ahead of the poll (#75)

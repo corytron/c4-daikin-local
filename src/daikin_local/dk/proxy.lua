@@ -16,7 +16,9 @@
 --
 --   local p = proxy.new({ send = fn(command, params, allow_empty), log = fn(level, text),
 --                         send_device = fn(command, params),  -- a command to the driver's own proxy device
---                         store = { get = fn(key), set = fn(key, text) } })  -- the active preset's name
+--                         store = { get = fn(key), set = fn(key, text) },  -- "preset", "hold", "occurrence"
+--                         time = fn() -> epoch seconds,       -- the schedule's clock (local time by os.date)
+--                         default_hold = fn() -> text })      -- the Default Hold property
 --   p.ui                    the core's env.ui (each method works called with . or :)
 --   p:attach(app)           the core; until then commands are logged and dropped
 --   p:received(cmd, params) a command from the proxy; true when it was this module's
@@ -26,9 +28,10 @@
 -- Presets (design 6.2, #88): Control4 holds the list; the driver keeps it as the proxy last sent it (SET_PRESETS),
 -- applies one when asked (SET_PRESET) and names the active one (PRESET_CHANGED). The active preset is shown while
 -- the targets Navigator shows are that preset's; a target moved elsewhere clears it. Its name is kept across a
--- reload (store key "preset"). The schedule's events (SET_EVENT) and hold are later stages of #80.
+-- reload (store key "preset"). Hold and the schedule's events are dk/schedule.lua's, mixed in here (#90).
 
 local presets = require("dk.presets")
+local schedule = require("dk.schedule")
 
 local proxy = {}
 
@@ -122,7 +125,14 @@ function proxy.new(opts)
 		_log = opts.log or function() end,
 		_send_device = opts.send_device,
 		_store = opts.store,
+		_time = opts.time,
+		_default_hold = opts.default_hold,
 		app = nil,
+		events = nil,    -- the schedule as the proxy last sent it (dk.presets.parse_events)
+		hold = "Off",
+		hold_loaded = false,
+		last_occ = nil,  -- the occurrence applied or recorded last (dk/schedule.lua)
+		owning = false,  -- true while a call to the core started here runs
 		list = nil,      -- the presets as the proxy last sent them, nil until it has (dk.presets.parse, in cC)
 		by_name = nil,   -- the same by lower-case name
 		active = nil,    -- the active preset's name, or nil
@@ -397,9 +407,10 @@ function P:find(params)
 	return nil
 end
 
-local function deg(self, cc)
+function P:deg(cc)
 	return cc and (self:shown(cc) .. self:scale()) or "-"
 end
+local function deg(self, cc) return self:deg(cc) end
 
 -- SET_PRESET (TS 130/_186): a person or programming runs a preset now. Its targets go to the core as a change
 -- from Control4 (the core refuses them before its first poll; the preset is then not shown).
@@ -422,10 +433,12 @@ function P:run_preset(params)
 	self:say("info", "preset %s: heat %s, cool %s", p.name, deg(self, heat), deg(self, cool))
 	self:set_active(p.name)
 	self.sent.preset = nil -- answered every time (TS 130/_186): by the core's new targets, or here
-	self:call("user_target", heat, cool)
+	self:own("user_target", heat, cool)
 	if self.held.heat == nil or self.held.cool == nil then
 		self:say("warn", "preset %s not applied: no targets yet (before the first poll)", p.name)
 		self:set_active(nil)
+	else
+		self:manual("preset " .. p.name .. " run by hand") -- design 6.2 Hold (K21)
 	end
 	if self.sent.preset == nil then self:send_preset() end
 end
@@ -469,13 +482,15 @@ function P:take_presets(params)
 		else
 			if now.name ~= name then self:set_active(now.name) end -- renamed by case only
 			local h, c = self:targets(now)
-			if old and old[key] and not same_targets(old[key], now) and (h ~= nil or c ~= nil) then
+			self:load_hold()
+			if self.hold == "Off" and old and old[key] and not same_targets(old[key], now) and (h ~= nil or c ~= nil) then
 				self:say("info", "preset %s was edited: heat %s, cool %s applied", now.name, deg(self, h), deg(self, c))
-				self:call("user_target", h, c)
+				self:own("user_target", h, c)
 			end
 		end
 	end
 	self:send_preset()
+	self:run_waiting()
 end
 
 -- The Composer action (design 6.2 "Offered once", K10, D32): Home, Away and Sleep added to the driver's own proxy,
@@ -519,6 +534,7 @@ function P:refresh()
 	self:send_mode()
 	self:send_setpoints()
 	self:send_preset()
+	self:send_hold()
 	self:send_temperature()
 	self:send_state()
 	self:send_humidity()
@@ -604,6 +620,10 @@ function P:make_ui()
 	end)
 	-- Not in the brief's interface (local/proxy-interface-needs.md): the averaging switch shown as the proxy's
 	-- remote sensor in use (K34; TS 120/_265-REMOTE_SENSOR_CHANGED.md).
+	-- Not in the brief's interface: the core's manual override, for hold (dk/schedule.lua override_seen; #90).
+	ui.override = method(function(on)
+		me:override_seen(on and true or false)
+	end)
 	ui.averaging = method(function(on)
 		me:notify("remote_sensor", on and true or false, "REMOTE_SENSOR_CHANGED", { IN_USE = tostring(on and true or false) })
 	end)
@@ -660,7 +680,11 @@ function P:target(side, cc)
 		self:say("warn", "setpoint command without a value; ignored")
 		return
 	end
-	if side == "heat" then self:call("user_target", cc, nil) else self:call("user_target", nil, cc) end
+	local h, c = self.held.heat, self.held.cool
+	if side == "heat" then self:own("user_target", cc, nil) else self:own("user_target", nil, cc) end
+	if (self.held.heat ~= h or self.held.cool ~= c) and h ~= nil and c ~= nil then
+		self:manual("a setpoint changed in Control4") -- design 6.2 Hold (K21)
+	end
 end
 
 function P:set_mode(params)
@@ -694,6 +718,8 @@ function P:set_fan(params)
 	self:call("set_fan", f)
 end
 
+schedule.methods(P)
+
 local HANDLERS = {}
 
 HANDLERS.SET_SETPOINT_HEAT = function(self, params) self:target("heat", self:value_cc(params)) end -- TS 130/_200
@@ -723,11 +749,8 @@ HANDLERS.SET_MODE_HVAC = P.set_mode -- TS 130/_184
 HANDLERS.SET_HVAC_MODE = P.set_mode -- legacy, TS 130/_178 (K36)
 HANDLERS.SET_MODE_FAN = P.set_fan   -- TS 130/_181
 HANDLERS.SET_FAN_MODE = P.set_fan   -- legacy, TS 130/_178
-local function hold(self) -- TS 130/_182, _178: hold arrives with presets (design 6.2, G4)
-	self:say("info", "hold is not offered in this build; ignored")
-end
-HANDLERS.SET_MODE_HOLD = hold
-HANDLERS.SET_HOLD_MODE = hold
+HANDLERS.SET_MODE_HOLD = P.hold_command -- TS 130/_182 (dk/schedule.lua)
+HANDLERS.SET_HOLD_MODE = P.hold_command -- legacy, TS 130/_178
 HANDLERS.SET_SCALE = function(self) -- TS 130/_189: can_change_scale is false (K26)
 	self:say("warn", "the scale follows the thermostat; SET_SCALE refused")
 	self.sent.scale = nil
@@ -744,13 +767,8 @@ HANDLERS.QUERY_SETTINGS = function(self) -- TS 130/_147 (K9)
 end
 HANDLERS.SET_PRESET = P.run_preset    -- TS 130/_186
 HANDLERS.SET_PRESETS = P.take_presets -- TS 130/_187
--- The schedule's events are stage 4 of #80 (design 6.2 "Who runs the schedule", "Replay"): logged, not applied.
-for _, name in ipairs({ "SET_EVENT", "SET_EVENTS" }) do
-	HANDLERS[name] = function(self, params)
-		self:say("info", "%s%s: the schedule is not applied in this build", name,
-			params.PRESET and (" " .. tostring(params.PRESET)) or "")
-	end
-end
+HANDLERS.SET_EVENTS = P.take_events -- TS 130/_176 (dk/schedule.lua)
+HANDLERS.SET_EVENT = P.run_event     -- TS 130/_173
 -- Commands to the proxy, which consumes them (TS 130/_80 to _140); they reach a driver only by mistake.
 for _, name in ipairs({ "PRESET_ADD", "PRESET_DELETE", "PRESET_MODIFY", "PRESET_RENAME", "PRESET_EVENT_ADD",
 	"PRESET_EVENT_DELETE", "PRESET_EVENT_MODIFY" }) do

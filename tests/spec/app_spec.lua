@@ -301,6 +301,20 @@ describe("dk.app", function()
 		assert.are.equal(1, w.count(E.override_off))
 	end)
 
+	it("clears the override for the schedule even when its targets are in place (#90)", function()
+		local w, core = running()
+		w.th.heatSetpoint = 20.6 -- 69 °F at the wall
+		w.advance(31)
+		assert.is_true(w.vars.MANUAL_OVERRIDE)
+		core:user_target(2060, 2440) -- a Navigator change to the same targets: the override stays
+		w.advance(1)
+		assert.is_true(w.vars.MANUAL_OVERRIDE)
+		core:user_target(2060, 2440, true)
+		w.advance(1)
+		assert.is_false(w.vars.MANUAL_OVERRIDE)
+		assert.are.equal(1, w.count(E.override_off))
+	end)
+
 	it("sends a Navigator change and keeps a nil setpoint", function()
 		local w, core = running()
 		core:user_target(2110, nil)

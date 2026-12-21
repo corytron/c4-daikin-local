@@ -195,6 +195,17 @@
 				<readonly>false</readonly>
 			</property>
 			<property>
+				<name>Default Hold</name>
+				<type>LIST</type>
+				<items>
+					<item>Until Next</item>
+					<item>Permanent</item>
+				</items>
+				<default>Until Next</default>
+				<readonly>false</readonly>
+				<tooltip>The hold a change by hand sets when no hold is on: until the next scheduled event, or until you take it off (design 6.2, D31)</tooltip>
+			</property>
+			<property>
 				<name>Show Thermostat Reading</name>
 				<type>LIST</type>
 				<items>
