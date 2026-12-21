@@ -445,7 +445,7 @@ What the simulation and the Lua share, in the units and on the clock of §4.1. T
 
 **average(now, preset, tstat)** gives `tavg` or nothing, before every poll of §4.4:
 
-1. *Counted*: slots with a weight above 0 (the preset's weight for the slot when it has one, else the slot's; 0 when excluded), a `value`, and not `stale`. The thermostat counts as one more source when its weight (the preset's, else the property) is above 0 and `tstat` is present; steps 2, 3 and 5's occupancy never drop it (D33).
+1. *Counted*: slots with a weight above 0 (the preset's weight for the slot when it has one, else the slot's; 0 when excluded), a `value`, and not `stale`. The thermostat counts as one more source when its weight (the preset's, else the property) is above 0 and `tstat` is present; steps 2 and 3 never drop it, and in step 5 it is never occupied (D33).
 2. *Gross deviation* (SG4): when `tstat` is present, a slot with `abs(value - tstat) > Dg` leaves.
 3. *Exclusions that are switched on*: a slot flagged "stuck?" leaves (SG7). A slot with `abs(value - med) > Do` leaves, where `med` is the median of the other slots still counted, `rmean(a[(n - 1) // 2] + a[n // 2], 2)` over their sorted values, and at least two others are counted (SG5). Every slot is tested against the same set, the slots left after step 2 and the stuck exclusion; the outliers then leave together. With the exclusion off the flag is "outlier" and nothing leaves.
 4. *Least number* (SG10): fewer than `Nmin` slots left: nothing, and the event "too few sensors".
