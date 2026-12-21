@@ -385,7 +385,12 @@ describe("driver", function()
 			fake.as(env, env.OnPropertyChanged, "Room Sensors")
 			assert.equal("9073", env.Properties["Slot 1 Device"])
 			assert.equal("9072", env.Properties["Slot 2 Device"])
-			assert.equal("9072,9073", c4.persist["room_sensors"] or c4:PersistGetValue("room_sensors"))
+			assert.equal("9072,9073", c4:PersistGetValue("room_sensors"))
+			-- A sensor not found (its driver not up yet): nothing changes, nothing is persisted.
+			env.Properties["Room Sensors"] = "9072,9099"
+			fake.as(env, env.OnPropertyChanged, "Room Sensors")
+			assert.equal("9073", env.Properties["Slot 1 Device"])
+			assert.equal("9072,9073", c4:PersistGetValue("room_sensors"))
 			-- Advanced Settings Shown shows the tuning.
 			env.Properties["Advanced Settings"] = "Shown"
 			fake.as(env, env.OnPropertyChanged, "Advanced Settings")

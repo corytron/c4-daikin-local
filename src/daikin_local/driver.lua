@@ -349,13 +349,15 @@ local function late_init()
 	end
 	slot_events(slots:rewatch())
 	late_init_done = true
-	apply_room_sensors() -- a change made while the driver was not running (D35)
+	local okr, err = pcall(apply_room_sensors) -- a change made while the driver was not running (D35)
+	if not okr then log("error", "room sensors: %s", tostring(err)) end
 	apply_visibility()
 	local count = setup.count_for_weight(Properties[setup.WEIGHT_PROPERTY], Properties[setup.COUNT_PROPERTY])
 	if count then pcall(C4.UpdateProperty, C4, setup.COUNT_PROPERTY, count) end -- the weight is the truth (D35)
 	sources_changed() -- the weight fields, now the slots' sources are known (D33)
 	local ok, timer = pcall(C4.SetTimer, C4, 3600000, function()
 		slot_events(slots:rewatch())
+		pcall(apply_room_sensors) -- a sensor not found at start (#100 review)
 		sources_changed() -- a source found again or lost: the weight fields follow (#98 review)
 	end, true)
 	recheck = ok and timer or nil
@@ -452,21 +454,30 @@ end
 -- slot properties are written as a dealer would (UpdateProperty, then the same path as OnPropertyChanged).
 apply_room_sensors = function()
 	local ids = {}
-	for _, id in ipairs(setup.parse_ids(Properties[setup.ROOMS_PROPERTY])) do ids[#ids + 1] = sensor_device(id) end
-	local prev = setup.parse_ids(select(2, pcall(C4.PersistGetValue, C4, "room_sensors")))
+	for _, picked in ipairs(setup.parse_ids(Properties[setup.ROOMS_PROPERTY])) do
+		local id = sensor_device(picked)
+		-- Not found yet (a restart, before the sensor's driver is up): nothing changes now, so no sensor loses its
+		-- slot; the hourly re-check tries again (#100 review).
+		if not sensor_vars(id) then
+			log("warn", "room sensor %d not found yet; the slots stay as they are", picked)
+			return
+		end
+		ids[#ids + 1] = id
+	end
+	local okp, saved = pcall(C4.PersistGetValue, C4, "room_sensors")
+	local prev = setup.parse_ids(okp and saved or "")
 	local now = {}
 	for n = 1, slots_mod.COUNT do
 		now[n] = { device = tonumber(Properties[string.format("Slot %d Device", n)]),
 			used = tonumber(Properties[string.format("Slot %d Weight", n)]) ~= nil, bound = slots:is_bound(n) }
 		if now[n].device and now[n].device <= 0 then now[n].device = nil end
 	end
-	local writes, full, missing = setup.assign(ids, prev, now, sensor_vars)
+	local writes, full = setup.assign(ids, prev, now, sensor_vars)
 	for _, w in ipairs(writes) do
 		pcall(C4.UpdateProperty, C4, w[1], w[2])
 		property_changed(w[1], w[2])
 	end
 	for _, id in ipairs(full) do log("warn", "room sensor %d has no free slot: eight are in use", id) end
-	for _, id in ipairs(missing) do log("warn", "room sensor %d has no %s variable", id, setup.TEMPERATURE_VARIABLE) end
 	pcall(C4.PersistSetValue, C4, "room_sensors", table.concat(ids, ","))
 	if #writes > 0 then log("info", "room sensors: %d picked, %d slot setting(s) written", #ids, #writes) end
 end

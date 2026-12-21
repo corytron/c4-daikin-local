@@ -382,7 +382,7 @@ local function properties(self, app, p, poll, fresh)
 	self:prop(S.last_write, app.last_write or "none")
 	self:prop(S.fresh, tostring(fresh))
 	for j = 1, 8 do
-		local name = app.source_names and app.source_names[j]
+		local name = app.src_names and app.src_names[j]
 		local text = slot_text(app, j, units)
 		if name and app.weights[j] ~= nil then text = name .. ": " .. text end
 		self:prop("Room Sensor " .. j, text) -- D35: the read-only line of the room sensor in slot j

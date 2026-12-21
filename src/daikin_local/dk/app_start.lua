@@ -517,7 +517,7 @@ function M.methods(App, guarded)
 
 	-- The device names of the slots' sources, { [slot] = name }, for the Room Sensor lines (D35, #100).
 	A.source_names = guarded("source_names", function(self, names)
-		self.source_names = type(names) == "table" and names or {}
+		self.src_names = type(names) == "table" and names or {} -- not source_names: that is this method
 	end)
 
 	-- Every mDNS datagram of the network lands here, from any host, dozens a second (#67): nothing is done for it

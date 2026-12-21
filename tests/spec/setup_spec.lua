@@ -80,6 +80,8 @@ describe("dk.setup", function()
 		assert.equal("Slot 1 Weight", w[1][1])
 		assert.equal("Slot 3 Weight", w[5][1])
 		assert.equal(8, #w) -- Weight, Device, Variable, Occupancy Variable of each
+		-- Held with Weight Not Used (left out under Advanced): kept as it is.
+		assert.same({}, (setup.assign({ 7 }, { 7 }, { { device = 7, used = false } }, vars)))
 		-- Nine picked: the ninth has no slot.
 		local ids = {}
 		for i = 1, 9 do ids[i] = 100 + i end

@@ -124,8 +124,7 @@ function setup.assign(ids, prev, slots, vars)
 	for n = 1, setup.SLOT_COUNT do
 		local s = slots[n] or {}
 		if s.device and want[s.device] and not held[s.device] then
-			held[s.device] = n
-			if not s.used then put(n, "Weight", "1") end
+			held[s.device] = n -- its Weight stays as it is: Not Used set under Advanced is kept (#100 review)
 		elseif s.device and was[s.device] and not want[s.device] then
 			put(n, "Weight", "Not Used")
 			put(n, "Device", "")
