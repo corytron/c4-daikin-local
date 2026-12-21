@@ -68,6 +68,10 @@ surface.COMMANDS = {
 	"Resume Offset Writes",             -- E8, E4
 	"Accept API Version",               -- DF11
 }
+-- Composer actions only, after the commands' (no programming refers to them): the proxy side's (dk/proxy.lua).
+surface.PROXY_ACTIONS = {
+	"Create Home, Away and Sleep Presets", -- design 6.2, K10, D32
+}
 surface.SLOT_COMMANDS = { ["Include Sensor"] = true, ["Exclude Sensor"] = true, ["Clear Slot"] = true }
 -- Composer deleting the device (OnDriverRemovedFromProject; E12, K12) calls the core's remove(): one best-effort
 -- write of the targets, then its own stop.

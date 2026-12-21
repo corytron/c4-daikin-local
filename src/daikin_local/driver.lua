@@ -101,6 +101,18 @@ local proxy = proxy_mod.new({
 		end
 	end,
 	log = say,
+	-- Commands the proxy itself takes (PRESET_ADD) go to the driver's own proxy device (API 25_proxy/_2
+	-- GetProxyDevicesById, 32_serial_network_device/_19 SendToDevice; measured on OS 3.4.2, #83).
+	send_device = function(command, params)
+		local id = tonumber((C4:GetProxyDevicesById(C4:GetDeviceID())))
+		if not id then error("no proxy device") end
+		C4:SendToDevice(id, command, params)
+	end,
+	-- The active preset's name across a reload (API 26.5_persistence).
+	store = {
+		get = function(key) return C4:PersistGetValue("proxy." .. key) end,
+		set = function(key, value) C4:PersistSetValue("proxy." .. key, value) end,
+	},
 })
 
 -- This driver's own devices, never a sensor source (SG12, K31): the protocol device and its proxy.
@@ -195,6 +207,11 @@ for _, name in ipairs(surface.COMMANDS) do
 	local key = (name:gsub("%s+", "_"))
 	dispatch.commands[key] = fn
 	dispatch.actions[key] = fn
+end
+for _, name in ipairs(surface.PROXY_ACTIONS) do
+	local key = (name:gsub("%s+", "_"))
+	dispatch.actions[key] = function() proxy:create_presets() end
+	dispatch.commands[key] = dispatch.actions[key] -- as the commands above; the dev loop runs actions this way
 end
 local function set_debug(value)
 	debug_on = value == "On"

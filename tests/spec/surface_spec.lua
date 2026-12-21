@@ -73,7 +73,10 @@ describe("driver.xml against the surface manifest (K48)", function()
 			assert.equal(body:match("<name>(.-)</name>"), body:match("<command>(.-)</command>"))
 		end
 		assert.same(surface.COMMANDS, commands)
-		assert.same(surface.COMMANDS, actions)
+		local want = {}
+		for _, name in ipairs(surface.COMMANDS) do want[#want + 1] = name end
+		for _, name in ipairs(surface.PROXY_ACTIONS) do want[#want + 1] = name end
+		assert.same(want, actions)
 	end)
 
 	it("lists the variables in the same order with the same ids and types", function()

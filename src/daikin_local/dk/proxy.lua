@@ -14,11 +14,21 @@
 -- docs-driverworks-proxyprotocol-tstat/source/includes/, "TS" below): notifications TS 120/, dynamic capabilities
 -- TS 120/_90-DYNAMIC_CAPABILITIES_CHANGED.md and TS 125/, commands TS 130/. The file is named at each use.
 --
---   local p = proxy.new({ send = fn(command, params, allow_empty), log = fn(level, text) })
+--   local p = proxy.new({ send = fn(command, params, allow_empty), log = fn(level, text),
+--                         send_device = fn(command, params),  -- a command to the driver's own proxy device
+--                         store = { get = fn(key), set = fn(key, text) } })  -- the active preset's name
 --   p.ui                    the core's env.ui (each method works called with . or :)
 --   p:attach(app)           the core; until then commands are logged and dropped
 --   p:received(cmd, params) a command from the proxy; true when it was this module's
 --   p:refresh()             send everything held again (late init, QUERY_SETTINGS)
+--   p:create_presets()      the Composer action "Create Home, Away and Sleep Presets" (design 6.2, D32)
+--
+-- Presets (design 6.2, #88): Control4 holds the list; the driver keeps it as the proxy last sent it (SET_PRESETS),
+-- applies one when asked (SET_PRESET) and names the active one (PRESET_CHANGED). The active preset is shown while
+-- the targets Navigator shows are that preset's; a target moved elsewhere clears it. Its name is kept across a
+-- reload (store key "preset"). The schedule's events (SET_EVENT) and hold are later stages of #80.
+
+local presets = require("dk.presets")
 
 local proxy = {}
 
@@ -110,7 +120,13 @@ function proxy.new(opts)
 	local self = setmetatable({
 		_send = opts.send or function() end,
 		_log = opts.log or function() end,
+		_send_device = opts.send_device,
+		_store = opts.store,
 		app = nil,
+		list = nil,      -- the presets as the proxy last sent them, nil until it has (dk.presets.parse, in cC)
+		by_name = nil,   -- the same by lower-case name
+		active = nil,    -- the active preset's name, or nil
+		active_loaded = false,
 		held = {},       -- what the core last told us, in its units
 		sent = {},       -- what Navigator was last sent, by key, as text
 		unknown_logged = {}, -- states logged once
@@ -281,7 +297,216 @@ function P:send_caps()
 		caps.HEATCOOL_SETPOINTS_DEADBAND_C = proxy.deadband_c(d)
 		caps.HEATCOOL_SETPOINTS_DEADBAND_F = proxy.deadband_f(d)
 	end
+	-- Presets and preset scheduling on at run time, no reboot (design 6.1, K19; C2 settled on OS 3.4.2, #83).
+	caps.CAN_PRESET, caps.CAN_PRESET_SCHEDULE = true, true
 	self:caps(caps)
+	self:send_template() -- after the capabilities, the order measured on OS 3.4.2 (#83)
+end
+
+-- The preset field template in the proxy's scale, once the limits are known (TS 120/_260; dk.presets.template).
+function P:send_template()
+	local l = self.held.limits
+	if not l then return end
+	local xml
+	if self:scale() == "F" then
+		xml = presets.template("F", proxy.f_inward(l[1], false), proxy.f_inward(l[2], true),
+			proxy.f_inward(l[3], false), proxy.f_inward(l[4], true))
+	else
+		xml = presets.template("C", proxy.c_inward(l[1], false), proxy.c_inward(l[2], true),
+			proxy.c_inward(l[3], false), proxy.c_inward(l[4], true))
+	end
+	self:notify("preset_fields", xml, "PRESET_FIELDS_CHANGED", { XML = xml })
+end
+
+-- Presets: the active one ----------------------------------------------------------------------------------------
+
+function P:load_active()
+	if self.active_loaded then return end
+	self.active_loaded = true
+	local store = self._store
+	if not store or type(store.get) ~= "function" then return end
+	local ok, name = pcall(store.get, "preset")
+	if ok and type(name) == "string" and name ~= "" then self.active = name end
+end
+
+function P:set_active(name)
+	self.active_loaded = true
+	self.active = name
+	local store = self._store
+	if store and type(store.set) == "function" then
+		local ok, err = pcall(store.set, "preset", name or "")
+		if not ok then self:say("error", "saving the active preset failed: %s", tostring(err)) end
+	end
+end
+
+-- A preset's targets in cC, read in the proxy's scale as it is now: kept as fields, never converted ahead, because
+-- the list can arrive before the first poll gives the scale (#88 review).
+function P:targets(p)
+	return self:field_cc(p.fields, "heat"), self:field_cc(p.fields, "cool")
+end
+
+-- True when what Navigator shows is the preset's targets (a side the preset leaves out always matches).
+function P:at_preset(p)
+	local ph, pc = self:targets(p)
+	return (ph == nil or self:shown(ph) == self:shown(self.held.heat))
+		and (pc == nil or self:shown(pc) == self:shown(self.held.cool))
+end
+
+local FIELD_IDS = { "heat_setpoint_f", "heat_setpoint_c", "cool_setpoint_f", "cool_setpoint_c" }
+local function same_targets(a, b)
+	for _, id in ipairs(FIELD_IDS) do
+		if tonumber(a.fields[id]) ~= tonumber(b.fields[id]) then return false end
+	end
+	return true
+end
+
+-- PRESET_CHANGED (TS 120/_250): the active preset's name while the targets are its own, else empty. Nothing is
+-- judged before the scale, both targets and the list are known: after a reload the saved name stays until they are.
+function P:send_preset()
+	self:load_active()
+	local name = self.active
+	if name and self.held.units ~= nil and self.held.heat and self.held.cool and self.by_name then
+		local p = self.by_name[name:lower()]
+		if p and not self:at_preset(p) then
+			self:say("info", "the targets moved off preset %s; no preset is shown", name)
+			self:set_active(nil)
+			name = nil
+		end
+	end
+	name = name or ""
+	self:notify("preset", name, "PRESET_CHANGED", { NAME = name }, true)
+end
+
+-- A preset's target on one side in cC, read in the proxy's scale first (as a setpoint command, design 6.2
+-- "Scales"); nil when the preset has neither field.
+function P:field_cc(fields, side)
+	local f, c = tonumber(fields[side .. "_setpoint_f"]), tonumber(fields[side .. "_setpoint_c"])
+	if f == nil and c == nil then return nil end
+	return self:value_cc({ FAHRENHEIT = f, CELSIUS = c })
+end
+
+function P:find(params)
+	if not self.by_name then return nil end
+	local name = params.NAME or params.PRESET or params.name
+	if name ~= nil then return self.by_name[tostring(name):lower()] end
+	local id = params.PRESET_ID
+	if id == nil then return nil end
+	for _, p in ipairs(self.list) do
+		if p.id ~= nil and tostring(p.id) == tostring(id) then return p end
+	end
+	return nil
+end
+
+local function deg(self, cc)
+	return cc and (self:shown(cc) .. self:scale()) or "-"
+end
+
+-- SET_PRESET (TS 130/_186): a person or programming runs a preset now. Its targets go to the core as a change
+-- from Control4 (the core refuses them before its first poll; the preset is then not shown).
+function P:run_preset(params)
+	local p = self:find(params)
+	if not p then
+		self:say("warn", "preset %s is not in the list Control4 sent; nothing applied",
+			tostring(params.NAME or params.PRESET_ID))
+		self.sent.preset = nil
+		self:send_preset()
+		return
+	end
+	local heat, cool = self:targets(p)
+	if heat == nil and cool == nil then
+		self:say("warn", "preset %s has no heat or cool target; nothing applied", p.name)
+		self.sent.preset = nil
+		self:send_preset()
+		return
+	end
+	self:say("info", "preset %s: heat %s, cool %s", p.name, deg(self, heat), deg(self, cool))
+	self:set_active(p.name)
+	self.sent.preset = nil -- answered every time (TS 130/_186): by the core's new targets, or here
+	self:call("user_target", heat, cool)
+	if self.held.heat == nil or self.held.cool == nil then
+		self:say("warn", "preset %s not applied: no targets yet (before the first poll)", p.name)
+		self:set_active(nil)
+	end
+	if self.sent.preset == nil then self:send_preset() end
+end
+
+-- SET_PRESETS (TS 130/_187): the whole list, after every change in Control4 and when the driver connects. The
+-- active preset edited applies its new targets, renamed keeps its place under the new name, deleted is no longer
+-- shown and the targets stay (K22).
+function P:take_presets(params)
+	local xml = tostring(params.XML or "")
+	local old = self.by_name
+	local list, by, names = {}, {}, {}
+	for _, e in ipairs(presets.parse(xml)) do
+		local key = e.name:lower()
+		if by[key] == nil then
+			local p = { name = e.name, id = e.id, previous = e.previous, fields = e.fields }
+			list[#list + 1] = p
+			by[key] = p
+			local h, c = self:targets(p)
+			names[#names + 1] = string.format("%s %s/%s", p.name:sub(1, 40), deg(self, h), deg(self, c))
+		end
+	end
+	self.list, self.by_name = list, by
+	self:say("info", "presets from Control4: %d [%s]", #list, table.concat(names, ", "))
+	self:say("debug", "SET_PRESETS XML (%d bytes): %s", #xml, xml:sub(1, 600))
+	self:load_active()
+	local name = self.active
+	if name then
+		local key = name:lower()
+		local now = by[key]
+		if not now then
+			for _, p in ipairs(list) do
+				if p.previous and p.previous:lower() == key then now = p end
+			end
+			if now then
+				self:say("info", "preset %s is now named %s", name, now.name)
+				self:set_active(now.name)
+			else
+				self:say("info", "preset %s was deleted; no preset is shown and the targets stay", name)
+				self:set_active(nil)
+			end
+		else
+			if now.name ~= name then self:set_active(now.name) end -- renamed by case only
+			local h, c = self:targets(now)
+			if old and old[key] and not same_targets(old[key], now) and (h ~= nil or c ~= nil) then
+				self:say("info", "preset %s was edited: heat %s, cool %s applied", now.name, deg(self, h), deg(self, c))
+				self:call("user_target", h, c)
+			end
+		end
+	end
+	self:send_preset()
+end
+
+-- The Composer action (design 6.2 "Offered once", K10, D32): Home, Away and Sleep added to the driver's own proxy,
+-- each only when no preset of that name is there. The proxy answers each add with SET_PRESETS.
+function P:create_presets()
+	if not self.by_name then
+		self:say("warn", "Create presets: Control4 has not sent its preset list yet (it does once the thermostat "
+			.. "is connected); nothing added")
+		return
+	end
+	if type(self._send_device) ~= "function" then
+		self:say("error", "Create presets: no way to reach the proxy device; nothing added")
+		return
+	end
+	local l = self.held.limits
+	for _, s in ipairs(presets.STARTERS) do
+		local h, c = proxy.c_of_f(s.heat_f), proxy.c_of_f(s.cool_f)
+		if self.by_name[s.name:lower()] then
+			self:say("info", "Create presets: %s is there already; left as it is", s.name)
+		elseif l and (h < l[1] or h > l[2] or c < l[3] or c > l[4]) then
+			self:say("warn", "Create presets: %s %d/%dF is outside the thermostat's limits; not added", s.name,
+				s.heat_f, s.cool_f)
+		else
+			local ok, err = pcall(self._send_device, "PRESET_ADD", presets.add_params(s))
+			if ok then
+				self:say("info", "Create presets: %s %d/%dF added", s.name, s.heat_f, s.cool_f)
+			else
+				self:say("error", "Create presets: adding %s failed: %s", s.name, tostring(err))
+			end
+		end
+	end
 end
 
 -- Everything again, in the order K9 asks: capabilities first, then state. Idempotent.
@@ -293,6 +518,7 @@ function P:refresh()
 	self:send_fan()
 	self:send_mode()
 	self:send_setpoints()
+	self:send_preset()
 	self:send_temperature()
 	self:send_state()
 	self:send_humidity()
@@ -318,6 +544,7 @@ function P:make_ui()
 	ui.setpoints = method(function(h, c)
 		me.held.heat, me.held.cool = tonumber(h) or me.held.heat, tonumber(c) or me.held.cool
 		me:send_setpoints()
+		me:send_preset()
 	end)
 	ui.mode = method(function(m)
 		me.held.mode = tonumber(m)
@@ -369,6 +596,7 @@ function P:make_ui()
 		-- What Navigator shows changes with the scale: the shown values are keyed by scale, so these resend.
 		me:send_setpoints()
 		me:send_temperature()
+		me:send_template()
 	end)
 	ui.message = method(function(text)
 		me.held.message = text and tostring(text) or nil
@@ -514,23 +742,19 @@ HANDLERS.QUERY_SETTINGS = function(self) -- TS 130/_147 (K9)
 	self:refresh()
 	self:call("refresh_ui")
 end
--- Presets and their schedule arrive at G4 (design 6.2); nothing is applied for them now.
-for _, name in ipairs({ "SET_PRESET", "SET_EVENT", "SET_EVENTS", "PRESET_ADD", "PRESET_DELETE",
-	"PRESET_MODIFY", "PRESET_RENAME", "PRESET_EVENT_ADD", "PRESET_EVENT_DELETE", "PRESET_EVENT_MODIFY" }) do
-	HANDLERS[name] = function(self) self:say("debug", "%s: presets are not offered in this build", name) end
-end
--- The list the proxy holds (TS 130/_187), named in the log: how many presets and their names (#83).
-HANDLERS.SET_PRESETS = function(self, params)
-	local xml = type(params) == "table" and tostring(params.XML or "") or ""
-	local names = {}
-	for attrs in xml:gmatch("<preset%s([^>]*)>") do -- OS 3.4.2 sends no preset_id (measured, #83)
-		local name = (" " .. attrs):match('%sname="([^"]*)"') or "?"
-		names[#names + 1] = name:sub(1, 40)
-		if #names >= 20 then break end
+HANDLERS.SET_PRESET = P.run_preset    -- TS 130/_186
+HANDLERS.SET_PRESETS = P.take_presets -- TS 130/_187
+-- The schedule's events are stage 4 of #80 (design 6.2 "Who runs the schedule", "Replay"): logged, not applied.
+for _, name in ipairs({ "SET_EVENT", "SET_EVENTS" }) do
+	HANDLERS[name] = function(self, params)
+		self:say("info", "%s%s: the schedule is not applied in this build", name,
+			params.PRESET and (" " .. tostring(params.PRESET)) or "")
 	end
-	self:say("info", "SET_PRESETS: %d preset(s) [%s]; presets are not applied in this build", #names,
-		table.concat(names, ", "))
-	self:say("debug", "SET_PRESETS XML (%d bytes): %s", #xml, xml:sub(1, 600))
+end
+-- Commands to the proxy, which consumes them (TS 130/_80 to _140); they reach a driver only by mistake.
+for _, name in ipairs({ "PRESET_ADD", "PRESET_DELETE", "PRESET_MODIFY", "PRESET_RENAME", "PRESET_EVENT_ADD",
+	"PRESET_EVENT_DELETE", "PRESET_EVENT_MODIFY" }) do
+	HANDLERS[name] = function(self) self:say("debug", "%s is the proxy's to handle; ignored", name) end
 end
 proxy.HANDLED = HANDLERS
 
