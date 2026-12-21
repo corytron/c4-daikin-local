@@ -702,8 +702,7 @@ describe("presets (design 6.2, #88)", function()
 	it("follows the active preset edited, renamed and deleted (K22)", function()
 		local f = fixture()
 		f.p:received("SET_PRESETS", list(HOME, AWAY))
-		f.p:received("SET_PRESET", { NAME = "Home" })
-		f.p:received("SET_MODE_HOLD", { MODE = "Off" }) -- run by hand, it set a hold; with none, edits apply
+		f.p:received("SET_PRESET", { NAME = "Home" }) -- run by hand, it set the default hold: edits apply all the same
 		f.clear()
 		-- Edited: its new targets apply and it stays shown.
 		f.p:received("SET_PRESETS", list(preset("Home", 70, 76), AWAY))
@@ -1087,7 +1086,7 @@ describe("presets (design 6.2, #88)", function()
 		assert.same({ { "user_target", proxy.c_of_f(69), proxy.c_of_f(77), clears = true } }, k.calls)
 	end)
 
-	it("answers PRESET_CHANGED under Permanent, and applies no edit of the active preset under a hold", function()
+	it("answers PRESET_CHANGED under Permanent, and applies an edit of the active preset under a hold (#110)", function()
 		local f = scheduled()
 		f.p:received("SET_EVENT", { PRESET = "Home" })
 		f.p:received("SET_MODE_HOLD", { MODE = "Permanent" })
@@ -1096,7 +1095,8 @@ describe("presets (design 6.2, #88)", function()
 		f.p:received("SET_EVENT", { PRESET = "Away" })
 		assert.same({ { NAME = "Home" } }, f.named("PRESET_CHANGED"))
 		f.p:received("SET_PRESETS", list(preset("Home", 70, 76), AWAY, SLEEP))
-		assert.same({}, f.calls)
+		assert.same({ { "user_target", proxy.c_of_f(70), proxy.c_of_f(76) } }, f.calls)
+		assert.equal("Permanent", f.store.hold)
 	end)
 
 	it("ignores an event for a preset it does not know, but records the occurrence", function()
