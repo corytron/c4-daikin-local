@@ -4,7 +4,8 @@
 --
 -- Methods mixed into dk/proxy.lua's object (schedule.methods(P)), as dk/app_start.lua's are into the core. No C4
 -- call: the clock comes in as opts.time (epoch seconds, local time read with os.date), the default hold as
--- opts.default_hold (the property's text), persistence through the proxy's store (keys "hold", "occurrence",
+-- opts.default_hold (the property's text), persistence through the proxy's store (keys "hold", "hold_since",
+-- "occurrence",
 -- "events": the last SET_EVENTS XML, so a replay that comes before the list after a reload is still known).
 -- Names from Snap One's thermostat proxy guide ("TS", as in dk/proxy.lua): ALLOWED_HOLD_MODES_CHANGED TS 120/_20,
 -- HOLD_MODE_CHANGED TS 120/_150, SET_MODE_HOLD TS 130/_182, SET_EVENTS TS 130/_176, SET_EVENT TS 130/_173.
@@ -12,8 +13,10 @@
 -- Director runs the schedule and sends SET_EVENT {PRESET} when an event comes due and again whenever the driver
 -- reports itself connected (the replay). The driver works out the occurrence the event stands for (the preset and
 -- the date and time of its event, from the list SET_EVENTS gave) and applies a new one per the hold: Off applies it,
--- Until Next ends and applies it, Permanent records it and applies nothing. The occurrence applied or recorded last
--- is saved: the same one sent again touches no target and clears no hold (E11).
+-- Until Next ends and applies it, Permanent records it and applies nothing. Only an occurrence at or after the moment
+-- the hold was set ends Until Next: Director also sends the event in force at once when the schedule is edited (seen
+-- on OS 3.4.2, #90), and an edit is not the next event; an older occurrence is recorded and the hold stays. The
+-- occurrence applied or recorded last is saved: the same one sent again touches no target and clears no hold (E11).
 --
 -- A hold is set, to the default hold (D31: Until Next) and only when none is on, by a setpoint changed in Control4,
 -- a preset run by hand, or a change outside Control4 (the core's manual override turning on). A person sets it in
@@ -56,6 +59,7 @@ function schedule.methods(P)
 		self.hold_loaded = true
 		self.hold = schedule.mode_of(self:stored("hold")) or "Off"
 		self.last_occ = self:stored("occurrence")
+		self.hold_since = tonumber(self:stored("hold_since") or "")
 		local xml = self:stored("events")
 		if self.events == nil and xml then self.events = presets.parse_events(xml) end
 	end
@@ -74,6 +78,10 @@ function schedule.methods(P)
 	function P:set_hold(mode, why)
 		self:load_hold()
 		if self.hold ~= mode then self:say("info", "hold %s: %s", mode, why) end
+		if mode ~= "Off" and self.hold == "Off" then
+			self.hold_since = self:now()
+			self:keep("hold_since", tostring(self.hold_since))
+		end
 		self.hold = mode
 		self:keep("hold", mode)
 		self:send_hold()
@@ -172,7 +180,7 @@ function schedule.methods(P)
 			self.waiting_event = name
 			return
 		end
-		local occ = presets.in_force(self.events, self:now(), name)
+		local occ, _, at = presets.in_force(self.events, self:now(), name)
 		if occ == nil then -- no list or no event of that preset: the day stands for the occurrence
 			occ = string.format("%s|%s", name:lower(), os.date("%Y-%m-%d", self:now()))
 		end
@@ -193,6 +201,12 @@ function schedule.methods(P)
 		end
 		if self.hold == "Permanent" then
 			self:say("info", "event %s (%s) recorded; not applied under a permanent hold", p.name, occ)
+			self.sent.preset = nil
+			self:send_preset()
+			return
+		end
+		if self.hold == "Until Next" and at and self.hold_since and at < self.hold_since then
+			self:say("info", "event %s (%s) began before the hold was set; recorded, the hold stays", p.name, occ)
 			self.sent.preset = nil
 			self:send_preset()
 			return

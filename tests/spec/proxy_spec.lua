@@ -824,6 +824,23 @@ describe("presets (design 6.2, #88)", function()
 		assert.equal("Away", f.last_preset())
 	end)
 
+	it("keeps Until Next when an edit of the schedule sends an event from before the hold (seen on 3.4.2, #90)", function()
+		local f = scheduled()
+		f.clock.t = f.clock.t + 1800 -- 07:30
+		f.p:received("SET_SETPOINT_HEAT", { FAHRENHEIT = "70" })
+		assert.equal("Until Next", f.p.hold)
+		f.clear()
+		f.p:received("SET_EVENTS", events(event("Home", 1, 7, 0), event("Sleep", 1, 7, 15), event("Away", 1, 9, 0)))
+		f.p:received("SET_EVENT", { PRESET = "Sleep" }) -- the event in force after the edit: 07:15
+		assert.same({}, f.calls)
+		assert.equal("Until Next", f.p.hold)
+		assert.equal("sleep|2026-12-21 07:15", f.store.occurrence)
+		f.clock.t = f.clock.t + 5400 -- 09:00: the next event
+		f.p:received("SET_EVENT", { PRESET = "Away" })
+		assert.equal("Off", f.p.hold)
+		assert.equal(proxy.c_of_f(64), f.core.heat)
+	end)
+
 	it("records and does not apply an event under Permanent", function()
 		local f = scheduled({ hold = "Permanent" })
 		f.clock.t = f.clock.t + 2 * 3600
@@ -943,8 +960,9 @@ describe("dk.presets events (#90)", function()
 			hour = 7, minute = 0 } }
 		local sun = os.time({ year = 2026, month = 12, day = 20, hour = 12, min = 0, sec = 0 })
 		assert.equal("sleep|2026-12-19 23:00", (presets.in_force(ev, sun)))
-		local key, name = presets.in_force(ev, sun + 86400) -- Monday noon
+		local key, name, at = presets.in_force(ev, sun + 86400) -- Monday noon
 		assert.same({ "home|2026-12-21 07:00", "Home" }, { key, name })
+		assert.equal(os.time({ year = 2026, month = 12, day = 21, hour = 7, min = 0, sec = 0 }), at)
 		assert.is_nil(presets.in_force({}, sun))
 		assert.is_nil(presets.in_force(ev, sun, "Away"))
 	end)

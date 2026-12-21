@@ -109,8 +109,8 @@ end
 presets.LEAD = 120 -- seconds: an event sent a little before its minute (clocks apart) is still that occurrence
 
 -- The occurrence in force at epoch time t (local time, os.date): the latest event at or before it, of `preset` when
--- given, else of any preset. Returns its key, "<preset in lower case>|YYYY-MM-DD HH:MM", and the preset's name, or
--- nil when no event qualifies (design 6.2 "Replay", E11).
+-- given, else of any preset. Returns its key, "<preset in lower case>|YYYY-MM-DD HH:MM", the preset's name and the
+-- occurrence's epoch time, or nil when no event qualifies (design 6.2 "Replay", E11).
 function presets.in_force(events, t, preset)
 	if type(events) ~= "table" or t == nil then return nil end
 	local at = t + presets.LEAD
@@ -130,7 +130,8 @@ function presets.in_force(events, t, preset)
 	if days == 0 and back >= 1440 then days = 7 end
 	local day = os.date("*t", os.time({ year = now.year, month = now.month, day = now.day - days, hour = 12 }))
 	return string.format("%s|%04d-%02d-%02d %02d:%02d", best.preset:lower(), day.year, day.month, day.day, best.hour,
-		best.minute), best.preset
+		best.minute), best.preset,
+		os.time({ year = day.year, month = day.month, day = day.day, hour = best.hour, min = best.minute, sec = 0 })
 end
 
 -- PRESET_ADD for one starter: the °F fields only; the proxy fills the °C twins (TS 130/_80: "only a driver OR UI
