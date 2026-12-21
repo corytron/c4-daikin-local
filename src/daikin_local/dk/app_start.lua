@@ -508,6 +508,12 @@ function M.methods(App, guarded)
 	A.sensor_occupancy = guarded("sensor_occupancy", App._sensor_occupancy)
 	A.sensor_unavailable = guarded("sensor_unavailable", App._sensor_unavailable)
 
+	-- The sensor weights of the preset last applied (D33, #98): { t = w, [slot] = w }, or nil for the Composer
+	-- weights. They count from the next average.
+	A.preset_weights = guarded("preset_weights", function(self, weights)
+		self.preset.weights = type(weights) == "table" and weights or nil
+	end)
+
 	-- Every mDNS datagram of the network lands here, from any host, dozens a second (#67): nothing is done for it
 	-- beyond the listener's own bounded work. No clock, no render, no save: an accepted thermostat reaches the
 	-- core through on_heard and the discovery's guarded callbacks, which settle.

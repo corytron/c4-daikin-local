@@ -167,6 +167,8 @@ function schedule.methods(P)
 		if self.held.heat == nil or self.held.cool == nil then
 			self:say("warn", "preset %s not applied: no targets yet (before the first poll)", p.name)
 			self:set_active(nil)
+		else
+			self:set_weights_preset(p.name) -- D33
 		end
 		if self.sent.preset == nil then self:send_preset() end
 	end

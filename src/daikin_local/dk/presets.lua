@@ -76,15 +76,42 @@ end
 -- The template Navigator fills in when a person makes or edits a preset (TS 120/_260): heat and cool in the
 -- proxy's scale only, between the thermostat's limits on that scale, at the setpoint resolution. The ids are the
 -- guide's own, so the app shows them as its heat and cool targets (seen on the test device, #83).
-function presets.template(scale, hmin, hmax, cmin, cmax)
+-- `sources` (D33, #98): the weight fields after them, a list of { key = "t" or a slot number, label = text }.
+local function escape(text)
+	return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
+end
+
+presets.LABEL_LEN = 40
+
+function presets.template(scale, hmin, hmax, cmin, cmax, sources)
 	local sfx, res = "f", "1"
 	if scale == "C" then sfx, res = "c", "0.5" end
 	local function field(side, label, lo, hi)
 		return string.format('<field id="%s_setpoint_%s" type="number" label="%s" min="%s" max="%s" res="%s"/>',
 			side, sfx, label, num(lo), num(hi), res)
 	end
-	return "<preset_fields>" .. field("heat", "Heat", hmin, hmax) .. field("cool", "Cool", cmin, cmax)
-		.. "</preset_fields>"
+	local out = { "<preset_fields>", field("heat", "Heat", hmin, hmax), field("cool", "Cool", cmin, cmax) }
+	for _, src in ipairs(sources or {}) do
+		local label = tostring(src.label or ""):gsub("%c", " "):sub(1, presets.LABEL_LEN)
+		out[#out + 1] = string.format('<field id="weight_%s" type="number" label="%s" min="0" max="10" res="1"/>',
+			tostring(src.key), escape(label))
+	end
+	out[#out + 1] = "</preset_fields>"
+	return table.concat(out)
+end
+
+-- A preset's sensor weights (D33, #98): { t = w, [slot] = w } from its weight fields, whole numbers 0 to 10 only;
+-- a field missing or out of range is left out (the Composer weight counts).
+function presets.weights(fields)
+	local out = {}
+	if type(fields) ~= "table" then return out end
+	local function take(key, id)
+		local w = tonumber(fields[id])
+		if w and w >= 0 and w <= 10 and w == math.floor(w) then out[key] = w end
+	end
+	take("t", "weight_t")
+	for j = 1, 8 do take(j, "weight_" .. j) end
+	return out
 end
 
 -- The schedule's events (TS 130/_176): <events><event preset_id preset weekday hour minute/>...</events>, weekday 0

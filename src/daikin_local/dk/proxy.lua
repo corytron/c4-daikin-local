@@ -18,11 +18,14 @@
 --                         send_device = fn(command, params),  -- a command to the driver's own proxy device
 --                         store = { get = fn(key), set = fn(key, text) },  -- "preset", "hold", "occurrence"
 --                         time = fn() -> epoch seconds,       -- the schedule's clock (local time by os.date)
---                         default_hold = fn() -> text })      -- the Default Hold property
+--                         default_hold = fn() -> text,        -- the Default Hold property
+--                         sources = fn() -> { { key = "t" or slot, label = text }, ... },  -- weight fields (D33)
+--                         weights = fn(table or nil, name) })  -- the weights of the preset last applied (D33)
 --   p.ui                    the core's env.ui (each method works called with . or :)
 --   p:attach(app)           the core; until then commands are logged and dropped
 --   p:received(cmd, params) a command from the proxy; true when it was this module's
 --   p:refresh()             send everything held again (late init, QUERY_SETTINGS)
+--   p:sources_changed()     a slot's source or weight changed: the field template again (D33, #98)
 --   p:create_presets()      the Composer action "Create Home, Away and Sleep Presets" (design 6.2, D32)
 --
 -- Presets (design 6.2, #88): Control4 holds the list; the driver keeps it as the proxy last sent it (SET_PRESETS),
@@ -129,6 +132,11 @@ function proxy.new(opts)
 		_store = opts.store,
 		_time = opts.time,
 		_default_hold = opts.default_hold,
+		_sources = opts.sources,
+		_weights = opts.weights,
+		weights_name = nil,    -- the preset whose sensor weights count: the one last applied (D33), or nil
+		weights_loaded = false,
+		weights_sent = nil,    -- the weights last handed to the core, as text
 		app = nil,
 		events = nil,    -- the schedule as the proxy last sent it (dk.presets.parse_events)
 		hold = "Off",
@@ -342,15 +350,22 @@ end
 function P:send_template()
 	local l = self.held.limits
 	if not l then return end
+	local sources = {}
+	if type(self._sources) == "function" then
+		local ok, list = pcall(self._sources)
+		if ok and type(list) == "table" then sources = list end
+	end
 	local xml
 	if self:scale() == "F" then
 		xml = presets.template("F", proxy.f_inward(l[1], false), proxy.f_inward(l[2], true),
-			proxy.f_inward(l[3], false), proxy.f_inward(l[4], true))
+			proxy.f_inward(l[3], false), proxy.f_inward(l[4], true), sources)
 	else
 		xml = presets.template("C", proxy.c_inward(l[1], false), proxy.c_inward(l[2], true),
-			proxy.c_inward(l[3], false), proxy.c_inward(l[4], true))
+			proxy.c_inward(l[3], false), proxy.c_inward(l[4], true), sources)
 	end
-	self:notify("preset_fields", xml, "PRESET_FIELDS_CHANGED", { XML = xml })
+	if self:notify("preset_fields", xml, "PRESET_FIELDS_CHANGED", { XML = xml }) then
+		self:say("debug", "preset field template: %s", xml)
+	end
 end
 
 -- Presets: the active one ----------------------------------------------------------------------------------------
@@ -372,6 +387,54 @@ function P:set_active(name)
 		local ok, err = pcall(store.set, "preset", name or "")
 		if not ok then self:say("error", "saving the active preset failed: %s", tostring(err)) end
 	end
+end
+
+-- Presets: whose sensor weights count (D33, #98) ------------------------------------------------------------------
+
+function P:sources_changed()
+	self:send_template()
+end
+
+function P:load_weights()
+	if self.weights_loaded then return end
+	self.weights_loaded = true
+	self.weights_name = self:stored("weights")
+end
+
+-- The preset last applied: its weights count from now on.
+function P:set_weights_preset(name)
+	self:load_weights()
+	if self.weights_name ~= name then
+		self.weights_name = name
+		self:keep("weights", name)
+	end
+	self:push_weights()
+end
+
+-- The weights of that preset as the list holds it now, to the core; only a change is handed on. Nothing before the
+-- list is in (after a reload the saved name waits for it); a preset no longer there gives the Composer weights.
+function P:push_weights()
+	self:load_weights()
+	if not self.by_name or type(self._weights) ~= "function" then return end
+	local p = self.weights_name and self.by_name[self.weights_name:lower()]
+	local w = p and presets.weights(p.fields) or nil
+	local parts = {}
+	if w then
+		for _, k in ipairs({ "t", 1, 2, 3, 4, 5, 6, 7, 8 }) do
+			if w[k] ~= nil then parts[#parts + 1] = tostring(k) .. "=" .. tostring(w[k]) end
+		end
+	end
+	local text = (p and p.name or "-") .. " " .. table.concat(parts, ",")
+	if text == self.weights_sent then return end
+	self.weights_sent = text
+	if p then
+		self:say("info", "sensor weights of preset %s: %s", p.name, #parts > 0 and table.concat(parts, ", ")
+			or "none set, the Composer weights")
+	else
+		self:say("info", "sensor weights: the Composer weights (no preset applied)")
+	end
+	local ok, err = pcall(self._weights, w, p and p.name or nil)
+	if not ok then self:say("error", "handing on the sensor weights failed: %s", tostring(err)) end
 end
 
 -- A preset's targets in cC, read in the proxy's scale as it is now: kept as fields, never converted ahead, because
@@ -464,6 +527,7 @@ function P:run_preset(params)
 		self:set_active(nil)
 	else
 		self:manual("preset " .. p.name .. " run by hand") -- design 6.2 Hold (K21)
+		self:set_weights_preset(p.name)
 	end
 	if self.sent.preset == nil then self:send_preset() end
 end
@@ -514,8 +578,29 @@ function P:take_presets(params)
 			end
 		end
 	end
+	self:follow_weights(by)
 	self:send_preset()
 	self:run_waiting()
+end
+
+-- The preset whose weights count, through a new list: a rename is followed; a deletion leaves the Composer weights
+-- (push_weights finds no preset); an edit of its fields counts at once, under a hold too (D33).
+function P:follow_weights(by)
+	self:load_weights()
+	local name = self.weights_name
+	if name and not by[name:lower()] then
+		for _, p in ipairs(self.list) do
+			if p.previous and p.previous:lower() == name:lower() then
+				self:say("info", "the sensor weights follow preset %s, now named %s", name, p.name)
+				self.weights_name = p.name
+				self:keep("weights", p.name)
+			end
+		end
+	elseif name and by[name:lower()].name ~= name then
+		self.weights_name = by[name:lower()].name
+		self:keep("weights", self.weights_name)
+	end
+	self:push_weights()
 end
 
 -- The Composer action (design 6.2 "Offered once", K10, D32): Home, Away and Sleep added to the driver's own proxy,

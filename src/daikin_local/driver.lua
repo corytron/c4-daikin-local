@@ -92,6 +92,7 @@ end
 -- The proxy (binding 5001): notifications go out as NOTIFY (API 25_proxy/_6-SendToProxy.md). The fifth argument
 -- is given only as `true`: Director refuses a call whose fifth argument is there and no boolean, nil included
 -- ("5th parameter must be a boolean value", seen on a controller at the first load).
+local weight_sources -- set below, once the slots exist (D33, #98)
 local proxy = proxy_mod.new({
 	send = function(command, params, allow_empty)
 		if allow_empty then
@@ -116,6 +117,8 @@ local proxy = proxy_mod.new({
 	-- The schedule's clock: the controller's local time (dk/schedule.lua; design 6.2 "Replay").
 	time = os.time,
 	default_hold = function() return Properties["Default Hold"] end,
+	sources = function() return weight_sources() end,
+	weights = function(weights) to_app("preset_weights", weights) end,
 })
 
 -- This driver's own devices, never a sensor source (SG12, K31): the protocol device and its proxy.
@@ -188,6 +191,31 @@ local function slot_bound(n, bound, other)
 	local e, ask = slots:bound(n, bound, other, own_devices())
 	slot_event(e)
 	if ask then ask_slot(n) end
+	proxy:sources_changed()
+end
+
+-- The sources a preset weighs (D33, #98): the thermostat, always, and each slot with a source and a Weight other
+-- than Not Used, labelled with its source's device name (API 32_serial_network_device/_6), else "Slot N".
+weight_sources = function()
+	local list = { { key = "t", label = "Thermostat weight" } }
+	local me = select(2, pcall(C4.GetDeviceID, C4))
+	for n = 1, slots_mod.COUNT do
+		local w = Properties[string.format("Slot %d Weight", n)]
+		local dev
+		if slots:is_bound(n) then
+			local ok, provider = pcall(C4.GetBoundProviderDevice, C4, me, slots_mod.binding_of_slot(n))
+			if ok and type(provider) == "table" then provider = next(provider) end
+			dev = ok and tonumber(provider) or nil
+		else
+			dev = slots:source(n)
+		end
+		if tonumber(w) and dev and dev > 0 then
+			local ok, name = pcall(C4.GetDeviceDisplayName, C4, dev)
+			name = ok and type(name) == "string" and name ~= "" and name or string.format("Slot %d", n)
+			list[#list + 1] = { key = n, label = name:sub(1, 33) .. " weight" }
+		end
+	end
+	return list
 end
 
 -- Routes ---------------------------------------------------------------------------------------------------------
@@ -286,6 +314,7 @@ local function late_init()
 		if provider > 0 then slot_bound(n, true, provider) end
 	end
 	slot_events(slots:rewatch())
+	proxy:sources_changed() -- the weight fields, now the slots' sources are known (D33)
 	local ok, timer = pcall(C4.SetTimer, C4, 3600000, function() slot_events(slots:rewatch()) end, true)
 	recheck = ok and timer or nil
 	late_init_done = true
@@ -332,6 +361,7 @@ function OnPropertyChanged(name)
 		slots:forget(n)
 		ask_sensor(n)
 	end
+	if n and (field == "Weight" or field == "Device" or field == "Variable") then proxy:sources_changed() end
 end
 
 function ExecuteCommand(command, params)

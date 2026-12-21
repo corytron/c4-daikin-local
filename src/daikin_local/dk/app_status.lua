@@ -36,7 +36,7 @@ status.NAMES = {
 	sensors = { -- section 5.1 and 5.2
 		["Sensor Stale Timeout (s)"] = "S", ["Sensor Range Low (cC)"] = "lo", ["Sensor Range High (cC)"] = "hi",
 		["Sensor Deviation Limit (cC)"] = "Dg", ["Outlier Limit (cC)"] = "Do", ["Stuck Time (s)"] = "Ts",
-		["Stuck Movement (cC)"] = "Ds",
+		["Stuck Movement (cC)"] = "Ds", ["Thermostat Weight"] = "tweight", -- D33
 	},
 	sensors_choice = {
 		["Exclude Outliers"] = { "xo", { Yes = true, No = false } },
@@ -45,7 +45,7 @@ status.NAMES = {
 	other = {
 		found = "Found Thermostats", address = "Address", port = "Port", interval = "Poll Interval (s)",
 		nmin = "Minimum Fresh Sensors", -- "Auto" or a whole number
-		occupancy = "Occupancy Rule",   -- None, Triple, Only (one sensor set, "all": section 6.2 is not built)
+		occupancy = "Occupancy Rule",   -- None, Triple, Only (one rule for every preset, design 6.2)
 		force = "Show Thermostat Reading", -- Yes: Navigator shows the thermostat's reading, not the average
 	},
 	-- The targets mirrored read-only (section 4.7 E6): read back at start, written by the core.
