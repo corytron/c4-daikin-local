@@ -256,15 +256,37 @@ describe("dk.app", function()
 		core:sensor_report(1, 70, "F")
 		core:sensor_report(2, 66, "F")
 		w.advance(31)
-		assert.are.same({ "avg=68.0 °F", "1=70.0 °F", "2=66.0 °F", "t=68.0 °F" }, w.ui.rooms[1])
+		assert.are.same({ "avg=68.0 °F", "1=70.0 °F", "2=66.0 °F", "t=68.0 °F", "off=none", "heat=68.0 °F",
+			"cool=75.9 °F" }, w.ui.rooms[1])
 		core:preset_weights({ [2] = 0, t = 0 }, "Sleep")
 		w.advance(31)
 		assert.are.same({ "avg=70.0 °F", "1=70.0 °F", "2=66.0 °F, not in Sleep", "t=68.0 °F, not in the average" },
-			w.ui.rooms[1])
+			{ unpack(w.ui.rooms[1], 1, 4) })
 		core:command("Exclude Sensor", { Slot = "1" })
 		core:preset_weights(nil)
 		w.advance(31)
-		assert.are.same({ "avg=67.0 °F", "1=70.0 °F, excluded", "2=66.0 °F", "t=68.0 °F" }, w.ui.rooms[1])
+		assert.are.same({ "avg=67.0 °F", "1=70.0 °F, excluded", "2=66.0 °F", "t=68.0 °F" },
+			{ unpack(w.ui.rooms[1], 1, 4) })
+	end)
+
+	it("sends the Setpoints rows: the offset applied and what the thermostat itself shows (#114)", function()
+		local w, core = running(nil, ONE_SLOT)
+		local function row(key)
+			for _, item in ipairs(w.ui.rooms[1]) do
+				local k, text = item:match("^([^=]+)=(.*)$")
+				if k == key then return text end
+			end
+		end
+		assert.equal("none", row("off"))
+		core:sensor_report(1, 66, "F") -- the room 2 °F under the wall's reading: the offset goes up
+		w.advance(600)
+		w.advance(31) -- the poll after the write shows the thermostat's new setpoints
+		assert.matches("^%+%d%.%d °F$", row("off"))
+		assert.is_true(core.engine:persisted().applied > 0)
+		local function f(c) return string.format("%.1f °F", math.floor((c * 9 / 5 + 32) * 10 + 0.5) / 10) end
+		assert.equal(f(w.th.heatSetpoint), row("heat")) -- the wall's own values, not the targets
+		assert.equal(f(w.th.coolSetpoint), row("cool"))
+		assert.are_not.equal("68.0 °F", row("heat"))
 	end)
 
 	it("logs at debug level what a poll showed, on change only, each sensor report, and why a write went (#63)", function()

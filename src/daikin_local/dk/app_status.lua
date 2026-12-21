@@ -419,8 +419,9 @@ local function left_out(app, j, tstat)
 	return "too few sensors"
 end
 
--- The Rooms rows for the Extras (D34): "key=text", the average first, each slot in use, then the thermostat.
-local function rooms(app, poll)
+-- The Rooms rows for the Extras (D34): "key=text", the average first, each slot in use, then the thermostat; then
+-- the Setpoints rows (#114): the offset applied ("none" at 0) and the setpoints the thermostat itself shows.
+local function rooms(app, p, poll)
 	local units, tstat = poll and poll.units or 0, poll and poll.tstat
 	local out = { "avg=" .. (app.tavg and status.deg(app.tavg, units) or "none: the thermostat runs on its own reading") }
 	for j = 1, 8 do
@@ -435,6 +436,12 @@ local function rooms(app, poll)
 	if tstat then
 		out[#out + 1] = "t=" .. status.deg(tstat, units) .. (app.avg_t and "" or ", not in the average")
 	end
+	if poll then
+		local applied = p and p.applied or 0
+		out[#out + 1] = "off=" .. (applied == 0 and "none" or ddeg(applied, units))
+		out[#out + 1] = "heat=" .. status.deg(poll.heat, units)
+		out[#out + 1] = "cool=" .. status.deg(poll.cool, units)
+	end
 	return out
 end
 
@@ -445,7 +452,7 @@ function Status:render(app)
 	local p, poll = app.engine:persisted(), app.poll
 	local fresh = fresh_count(app)
 	navigator(self, app, p, poll)
-	self:ui("rooms", rooms(app, poll))
+	self:ui("rooms", rooms(app, p, poll))
 	variables(self, app, p, poll, fresh)
 	properties(self, app, p, poll, fresh)
 	local rows = app.disc:rows()

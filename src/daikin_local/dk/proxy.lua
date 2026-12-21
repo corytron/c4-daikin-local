@@ -408,37 +408,51 @@ local function xml_attr(text)
 	return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
 end
 
--- The rows the core sent (ui.rooms), in order: the average, each source in use, the thermostat. The setup (ids and
--- labels, with the values of the moment) goes again only when the rows' sources change; otherwise only the state.
+-- The Setpoints section (#114): key from the core, object id, label.
+local SETPOINT_ROWS = {
+	{ "off", "sp_offset", "Offset" },
+	{ "heat", "sp_heat", "Thermostat heat" },
+	{ "cool", "sp_cool", "Thermostat cool" },
+}
+
+-- The rows the core sent (ui.rooms), in order: the average, each source in use, the thermostat; then the Setpoints
+-- section (#114). The setup (ids and labels, with the values of the moment) goes again only when the rows' sources
+-- change; otherwise only the state.
 function P:send_extras()
 	local rows = self.held.rooms
 	if not rows then return end
 	local names = { avg = "Average" }
 	for _, src in ipairs(self:source_list()) do names[tostring(src.key)] = src.name or src.label end
-	local objs = {}
-	local function add(key)
-		local text = rows[key]
-		if text ~= nil and names[key] then
-			objs[#objs + 1] = { id = "room_" .. key, label = names[key], value = text }
+	local sections = { { label = "Rooms" }, { label = "Setpoints" } }
+	local function add(sec, id, label, text)
+		if text ~= nil and label then
+			sec[#sec + 1] = { id = id, label = label, value = text }
 		end
 	end
-	add("avg")
-	for j = 1, 8 do add(tostring(j)) end
-	add("t")
+	add(sections[1], "room_avg", names.avg, rows.avg)
+	for j = 1, 8 do add(sections[1], "room_" .. j, names[tostring(j)], rows[tostring(j)]) end
+	add(sections[1], "room_t", names.t, rows.t)
+	for _, r in ipairs(SETPOINT_ROWS) do add(sections[2], r[2], r[3], rows[r[1]]) end
 	local shape, setup, state = {}, {}, {}
-	for _, o in ipairs(objs) do
-		shape[#shape + 1] = o.id .. "=" .. o.label
-		setup[#setup + 1] = string.format('<object type="text" id="%s" label="%s" value="%s"/>', o.id,
-			xml_attr(o.label), xml_attr(o.value))
-		state[#state + 1] = string.format('<object id="%s" value="%s"/>', o.id, xml_attr(o.value))
+	for _, sec in ipairs(sections) do
+		if #sec > 0 then
+			shape[#shape + 1] = "[" .. sec.label .. "]"
+			setup[#setup + 1] = string.format('<section label="%s">', xml_attr(sec.label))
+			for _, o in ipairs(sec) do
+				shape[#shape + 1] = o.id .. "=" .. o.label
+				setup[#setup + 1] = string.format('<object type="text" id="%s" label="%s" value="%s"/>', o.id,
+					xml_attr(o.label), xml_attr(o.value))
+				state[#state + 1] = string.format('<object id="%s" value="%s"/>', o.id, xml_attr(o.value))
+			end
+			setup[#setup + 1] = "</section>"
+		end
 	end
 	local shape_text = table.concat(shape, "|")
 	local state_xml = "<extras_state><extra>" .. table.concat(state) .. "</extra></extras_state>"
 	if self.sent.extras_shape ~= shape_text then
 		self.sent.extras_shape = shape_text
 		self:caps({ HAS_EXTRAS = true })
-		local setup_xml = '<extras_setup><extra><section label="Rooms">' .. table.concat(setup)
-			.. "</section></extra></extras_setup>"
+		local setup_xml = "<extras_setup><extra>" .. table.concat(setup) .. "</extra></extras_setup>"
 		self.sent.extras_setup = nil
 		self:notify("extras_setup", setup_xml, "EXTRAS_SETUP_CHANGED", { XML = setup_xml })
 		self:say("debug", "extras setup: %s", setup_xml)
