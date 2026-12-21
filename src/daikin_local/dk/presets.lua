@@ -76,7 +76,9 @@ end
 -- The template Navigator fills in when a person makes or edits a preset (TS 120/_260): heat and cool in the
 -- proxy's scale only, between the thermostat's limits on that scale, at the setpoint resolution. The ids are the
 -- guide's own, so the app shows them as its heat and cool targets (seen on the test device, #83).
--- `sources` (D33, #98): the weight fields after them, a list of { key = "t" or a slot number, label = text }.
+-- `sources` (D33, #98): the weight fields after them, a list of { key = "t" or a slot number, label = text }. They are
+-- list fields, 0 to 10: the Control4 app (iOS, OS 3.4.2) shows a driver's own list field with a tick box, and shows
+-- no number field other than the guide's own ids (measured, #98). Left unticked, the preset has no such field.
 local function escape(text)
 	return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
 end
@@ -102,8 +104,10 @@ function presets.template(scale, hmin, hmax, cmin, cmax, sources)
 	local out = { "<preset_fields>", field("heat", "Heat", hmin, hmax), field("cool", "Cool", cmin, cmax) }
 	for _, src in ipairs(sources or {}) do
 		local label = presets.cut((tostring(src.label or ""):gsub("%c", " ")), presets.LABEL_LEN)
-		out[#out + 1] = string.format('<field id="weight_%s" type="number" label="%s" min="0" max="10" res="1"/>',
-			tostring(src.key), escape(label))
+		local items = {}
+		for w = 0, 10 do items[#items + 1] = string.format('<item text="%d" value="%d"/>', w, w) end
+		out[#out + 1] = string.format('<field id="weight_%s" type="list" label="%s"><list>%s</list></field>',
+			tostring(src.key), escape(label), table.concat(items))
 	end
 	out[#out + 1] = "</preset_fields>"
 	return table.concat(out)

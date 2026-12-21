@@ -193,7 +193,7 @@ Ev: in updates, events, commands and variables must not be removed or renumbered
 | C3 | What the proxy shows after a Director restart before the driver re-sends; is `QUERY_SETTINGS` sent | K9 |
 | C4 | A `C4:url` started in `OnDriverRemovedFromProject` completes | K12 |
 | C5 | `SET_EVENT` re-sent on `CONNECTION` true and at Director start, on 3.4.3 | K20 |
-| C6 | A custom `list` preset field shows in Navigator (phone, T-series) and Composer Pro 3.4.2 | K2, K23 |
+| C6 | A custom `list` preset field shows in Navigator (phone, T-series) and Composer Pro 3.4.2. **Phone (iOS app, OS 3.4.2): a custom list field shows, with a tick box; a custom number field does not show at all (#98).** T-series and Composer not checked | K2, K23 |
 | C7 | `QUERY_SETTINGS`, `FORCE_INFO` and preset behaviour on 3.4.3 as TS says | K4, K17 |
 | C8 | Navigator's remote-sensor toggle with `has_remote_sensor` | K34 |
 | C9 | What the ecobee Remote Sensor driver sends on a `TEMPERATURE_VALUE` binding; does it answer `GET_SENSOR_VALUE` | K5, K38, K39 |

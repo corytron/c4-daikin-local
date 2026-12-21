@@ -784,10 +784,12 @@ describe("presets (design 6.2, #88)", function()
 				{ key = 4, label = string.rep("x", 60) } }
 		end })
 		local xml = f.named("PRESET_FIELDS_CHANGED")[1].XML
-		assert.matches('<field id="weight_t" type="number" label="Thermostat weight" min="0" max="10" res="1"/>', xml,
-			1, true)
-		assert.matches('id="weight_3" type="number" label="Den &amp; &quot;Office&quot; weight"', xml, 1, true)
-		assert.matches('id="weight_4" type="number" label="' .. string.rep("x", 40) .. '"', xml, 1, true)
+		-- List fields: the app shows no custom number field (measured on the iOS app, OS 3.4.2, #98).
+		assert.matches('<field id="weight_t" type="list" label="Thermostat weight"><list><item text="0" value="0"/>',
+			xml, 1, true)
+		assert.matches('<item text="10" value="10"/></list></field>', xml, 1, true)
+		assert.matches('id="weight_3" type="list" label="Den &amp; &quot;Office&quot; weight"', xml, 1, true)
+		assert.matches('id="weight_4" type="list" label="' .. string.rep("x", 40) .. '"', xml, 1, true)
 		assert.is_true(xml:find("weight_t", 1, true) > xml:find("cool_setpoint_f", 1, true))
 		-- The sources change: the template again; the same sources: nothing.
 		f.clear()
