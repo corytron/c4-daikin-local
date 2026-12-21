@@ -910,7 +910,8 @@ local function new_c4(env)
 				end
 			end
 		end
-		return nil
+		-- Measured on OS 3.4.2 (#96): an input with nothing bound answers 0, not nil as the API page says.
+		return 0
 	end
 
 	-- [verified: API 22/_32]; renames just the id named (a proxy rename leaves
