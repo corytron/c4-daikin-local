@@ -229,13 +229,10 @@ describe("commands from Navigator and programming", function()
 		assert.same({ { "set_fan", 2 }, { "set_fan", 1 }, { "set_fan", 0 } }, h.calls)
 	end)
 
-	it("takes no hold and no scale change, and applies no schedule event, in this build", function()
+	it("takes no scale change (K26)", function()
 		local h = harness()
 		h.p.ui.units(0)
 		h.clear()
-		for _, c in ipairs({ "SET_MODE_HOLD", "SET_HOLD_MODE", "SET_EVENT", "SET_EVENTS" }) do
-			assert.is_true(h.p:received(c, { MODE = "Permanent", PRESET = "Away" }))
-		end
 		h.p:received("SET_SCALE", { SCALE = "CELSIUS" })
 		assert.same({}, h.calls)
 		assert.same({ { SCALE = "FAHRENHEIT" } }, h.named("SCALE_CHANGED"))
@@ -468,25 +465,52 @@ end)
 describe("presets (design 6.2, #88)", function()
 	local function fixture(opts)
 		opts = opts or {}
-		local sent, calls, logs, device, store = {}, {}, {}, {}, { ["preset"] = opts.saved }
+		local sent, calls, logs, device = {}, {}, {}, {}
+		local store = { preset = opts.saved, hold = opts.hold, occurrence = opts.occurrence }
+		local clock = { t = opts.t or os.time({ year = 2026, month = 12, day = 21, hour = 7, min = 0, sec = 0 }) }
 		local p
 		p = proxy.new({
 			send = function(command, params, allow_empty) sent[#sent + 1] = { command, params, allow_empty } end,
 			log = function(level, text) logs[#logs + 1] = { level, text } end,
 			send_device = function(command, params) device[#device + 1] = { command, params } end,
 			store = { get = function(k) return store[k] end, set = function(k, v) store[k] = v end },
+			time = function() return clock.t end,
+			default_hold = function() return opts.default_hold end,
 		})
-		local core = { heat = 2060, cool = 2500, refuse = false }
-		p:attach({ user_target = function(_, heat, cool)
-			calls[#calls + 1] = { "user_target", heat, cool }
-			if core.refuse then p.ui.setpoints(core.heat, core.cool) return end
-			core.heat, core.cool = heat or core.heat, cool or core.cool
-			p.ui.setpoints(core.heat, core.cool)
-		end })
+		-- What dk.app does: the new targets come back at once, the override with them (cleared by the schedule).
+		local core = { heat = 2060, cool = 2500, refuse = false, override = false }
+		p:attach({
+			user_target = function(_, heat, cool, clears)
+				calls[#calls + 1] = { "user_target", heat, cool }
+				if clears then calls[#calls].clears = true end
+				if core.refuse then p.ui.setpoints(core.heat, core.cool) return end
+				core.heat, core.cool = heat or core.heat, cool or core.cool
+				if clears then core.override = false end
+				p.ui.setpoints(core.heat, core.cool)
+				p.ui.override(core.override)
+			end,
+			command = function(_, name)
+				calls[#calls + 1] = { "command", name }
+				if name == "Clear Manual Override" then core.override = false end
+				p.ui.override(core.override)
+			end,
+		})
+		p.ui.override(false)
 		if not opts.no_units then p.ui.units(opts.units or 0) end
 		p.ui.limits(1000, 3000, 1220, 3220) -- 50 to 86 °F, 54 to 90 °F (design 2.1)
 		if not opts.no_targets then p.ui.setpoints(core.heat, core.cool) end
-		local f = { p = p, sent = sent, calls = calls, logs = logs, device = device, store = store, core = core }
+		local f = { p = p, sent = sent, calls = calls, logs = logs, device = device, store = store, core = core,
+			clock = clock }
+		-- A change at the wall, as the core reports it: new targets and the manual override on.
+		function f.wall(heat, cool)
+			core.heat, core.cool, core.override = heat, cool, true
+			p.ui.setpoints(heat, cool)
+			p.ui.override(true)
+		end
+		function f.last(command, key)
+			local all = f.named(command)
+			return all[#all] and all[#all][key]
+		end
 		function f.clear()
 			for k in pairs(sent) do sent[k] = nil end
 			for k in pairs(calls) do calls[k] = nil end
@@ -699,6 +723,155 @@ describe("presets (design 6.2, #88)", function()
 		assert.equal(1, #f.device)
 		assert.equal("Away", f.device[1][2].NAME)
 	end)
+
+	-- Hold and the schedule's events (design 6.2; K20, K21, E11; D31; #90). The clock is Monday 2026-12-21 07:00.
+	local function event(name, day, hour, minute)
+		return string.format('<event preset_id="1" preset="%s" weekday="%d" hour="%d" minute="%d"/>', name, day, hour,
+			minute)
+	end
+	local function events(...) return { XML = "<events>" .. table.concat({ ... }) .. "</events>" } end
+	local SLEEP = preset("Sleep", 66, 76)
+	local WEEKDAYS = events(event("Home", 1, 7, 0), event("Away", 1, 9, 0), event("Sleep", 0, 22, 0),
+		event("Sleep", 1, 22, 0))
+
+	local function scheduled(opts)
+		local f = fixture(opts)
+		f.p:received("SET_PRESETS", list(HOME, AWAY, SLEEP))
+		f.p:received("SET_EVENTS", WEEKDAYS)
+		f.p:refresh()
+		f.clear()
+		return f
+	end
+
+	it("offers Off, Until Next and Permanent, Off at first (K21)", function()
+		local f = fixture()
+		f.p:refresh()
+		assert.same({ { MODES = "Off,Until Next,Permanent" } }, f.named("ALLOWED_HOLD_MODES_CHANGED"))
+		assert.equal("Off", f.last("HOLD_MODE_CHANGED", "MODE"))
+		assert.is_true(f.logged("info", "schedule from Control4") == false)
+	end)
+
+	it("applies an event due under no hold, clearing the override, and names its preset", function()
+		local f = scheduled()
+		f.p:received("SET_EVENT", { PRESET = "Home" })
+		assert.same({ { "user_target", proxy.c_of_f(69), proxy.c_of_f(77), clears = true } }, f.calls)
+		assert.equal("Home", f.last_preset())
+		assert.equal("home|2026-12-21 07:00", f.store.occurrence)
+	end)
+
+	it("does nothing for the same occurrence sent again: a replay clears no hold (E11, K20)", function()
+		local f = scheduled()
+		f.p:received("SET_EVENT", { PRESET = "Home" })
+		f.clock.t = f.clock.t + 1800
+		f.wall(proxy.c_of_f(70), proxy.c_of_f(77)) -- a change at the wall: Until Next
+		assert.equal("Until Next", f.p.hold)
+		f.clear()
+		f.p:received("SET_EVENT", { PRESET = "Home" }) -- the driver reconnected
+		assert.same({}, f.calls)
+		assert.equal("Until Next", f.p.hold)
+		assert.equal(proxy.c_of_f(70), f.core.heat)
+	end)
+
+	it("knows a replay across a reload from the saved occurrence", function()
+		local f = scheduled({ occurrence = "home|2026-12-21 07:00", hold = "Until Next" })
+		f.clock.t = f.clock.t + 600
+		f.p:received("SET_EVENT", { PRESET = "Home" })
+		assert.same({}, f.calls)
+		assert.equal("Until Next", f.p.hold)
+		assert.same({}, f.named("HOLD_MODE_CHANGED"))
+	end)
+
+	it("applies an occurrence missed while Director was down (E11)", function()
+		local f = scheduled({ occurrence = "sleep|2026-12-20 22:00" })
+		f.clock.t = f.clock.t + 3 * 3600 -- 10:00: Away is in force since 09:00
+		f.p:received("SET_EVENT", { PRESET = "Away" })
+		assert.same({ { "user_target", proxy.c_of_f(64), proxy.c_of_f(80), clears = true } }, f.calls)
+		assert.equal("away|2026-12-21 09:00", f.store.occurrence)
+	end)
+
+	it("takes an event sent a little before its minute as that occurrence", function()
+		local f = scheduled()
+		f.clock.t = f.clock.t + 2 * 3600 - 30 -- 08:59:30
+		f.p:received("SET_EVENT", { PRESET = "Away" })
+		assert.equal("away|2026-12-21 09:00", f.store.occurrence)
+	end)
+
+	it("sets the default hold on a change by hand, only when none is on (D31)", function()
+		local f = scheduled()
+		f.p:received("SET_SETPOINT_HEAT", { FAHRENHEIT = "70" })
+		assert.equal("Until Next", f.last("HOLD_MODE_CHANGED", "MODE"))
+		assert.equal("Until Next", f.store.hold)
+		local g = scheduled({ default_hold = "Permanent" })
+		g.p:received("SET_PRESET", { NAME = "Away" })
+		assert.equal("Permanent", g.p.hold)
+		local k = scheduled({ hold = "Permanent" })
+		k.wall(proxy.c_of_f(71), proxy.c_of_f(77))
+		assert.equal("Permanent", k.p.hold) -- a hold on stays as it is
+		local m = scheduled()
+		m.p:received("SET_SETPOINT_HEAT", { FAHRENHEIT = "69" }) -- the same target: no change, no hold
+		assert.equal("Off", m.p.hold)
+	end)
+
+	it("ends Until Next at the next event and applies it", function()
+		local f = scheduled()
+		f.wall(proxy.c_of_f(72), proxy.c_of_f(77))
+		f.clear()
+		f.clock.t = f.clock.t + 2 * 3600
+		f.p:received("SET_EVENT", { PRESET = "Away" })
+		assert.equal("Off", f.last("HOLD_MODE_CHANGED", "MODE"))
+		assert.same({ proxy.c_of_f(64), proxy.c_of_f(80), false }, { f.core.heat, f.core.cool, f.core.override })
+		assert.equal("Away", f.last_preset())
+	end)
+
+	it("records and does not apply an event under Permanent", function()
+		local f = scheduled({ hold = "Permanent" })
+		f.clock.t = f.clock.t + 2 * 3600
+		f.p:received("SET_EVENT", { PRESET = "Away" })
+		assert.same({}, f.calls)
+		assert.equal("Permanent", f.p.hold)
+		assert.equal("away|2026-12-21 09:00", f.store.occurrence)
+	end)
+
+	it("takes a hold set in Control4; Off applies the event in force and clears the override", function()
+		local f = scheduled()
+		f.p:received("SET_MODE_HOLD", { MODE = "Permanent" })
+		assert.equal("Permanent", f.last("HOLD_MODE_CHANGED", "MODE"))
+		f.wall(proxy.c_of_f(73), proxy.c_of_f(78))
+		f.clear()
+		f.clock.t = f.clock.t + 3 * 3600 -- 10:00
+		f.p:received("SET_MODE_HOLD", { MODE = "Off" })
+		assert.same({ { "user_target", proxy.c_of_f(64), proxy.c_of_f(80), clears = true } }, f.calls)
+		assert.same({ "Off", "Away", false }, { f.p.hold, f.last_preset(), f.core.override })
+		f.p:received("SET_HOLD_MODE", { MODE = "Sometimes" })
+		assert.equal("Off", f.last("HOLD_MODE_CHANGED", "MODE"))
+		assert.is_true(f.logged("warn", "hold Sometimes is not one of"))
+	end)
+
+	it("with no schedule, hold off clears the override and keeps the targets", function()
+		local f = fixture()
+		f.wall(proxy.c_of_f(73), proxy.c_of_f(78))
+		f.clear()
+		f.p:received("SET_MODE_HOLD", { MODE = "Off" })
+		assert.same({ { "command", "Clear Manual Override" } }, f.calls)
+		assert.equal("Off", f.p.hold)
+		assert.is_false(f.core.override)
+	end)
+
+	it("takes the override cleared by its command as hold off", function()
+		local f = scheduled()
+		f.wall(proxy.c_of_f(73), proxy.c_of_f(78))
+		assert.equal("Until Next", f.p.hold)
+		f.core.override = false
+		f.p.ui.override(false) -- Clear Manual Override, from programming
+		assert.equal("Off", f.p.hold)
+	end)
+
+	it("ignores an event for a preset it does not know, but records the occurrence", function()
+		local f = scheduled()
+		f.p:received("SET_EVENT", { PRESET = "Holiday" })
+		assert.same({}, f.calls)
+		assert.equal("holiday|2026-12-21", f.store.occurrence)
+	end)
 end)
 
 describe("dk.presets", function()
@@ -717,5 +890,27 @@ describe("dk.presets", function()
 	it("keeps D32's starters", function()
 		assert.same({ { name = "Home", heat_f = 69, cool_f = 77 }, { name = "Away", heat_f = 64, cool_f = 80 },
 			{ name = "Sleep", heat_f = 66, cool_f = 76 } }, presets.STARTERS)
+	end)
+end)
+
+describe("dk.presets events (#90)", function()
+	local presets = require("dk.presets")
+
+	it("parses events and skips bad ones", function()
+		local got = presets.parse_events('<events><event preset_id="3" preset="Home" weekday="1" hour="7" minute="0"/>'
+			.. '<event preset="X" weekday="7" hour="1" minute="0"/><event weekday="1" hour="1" minute="0"/></events>')
+		assert.same({ { preset = "Home", id = "3", weekday = 1, hour = 7, minute = 0 } }, got)
+		assert.same({}, presets.parse_events(nil))
+	end)
+
+	it("finds the occurrence in force, across the week's end", function()
+		local ev = { { preset = "Sleep", weekday = 6, hour = 23, minute = 0 }, { preset = "Home", weekday = 1,
+			hour = 7, minute = 0 } }
+		local sun = os.time({ year = 2026, month = 12, day = 20, hour = 12, min = 0, sec = 0 })
+		assert.equal("sleep|2026-12-19 23:00", (presets.in_force(ev, sun)))
+		local key, name = presets.in_force(ev, sun + 86400) -- Monday noon
+		assert.same({ "home|2026-12-21 07:00", "Home" }, { key, name })
+		assert.is_nil(presets.in_force({}, sun))
+		assert.is_nil(presets.in_force(ev, sun, "Away"))
 	end)
 end)

@@ -375,7 +375,7 @@ function M.methods(App, guarded)
 		return floor(x + 0.5)
 	end
 
-	function A:_user_target(heat, cool)
+	function A:_user_target(heat, cool, clears)
 		local t = self:clock()
 		if not self.processed then
 			self:log("warn", "user_target %s / %s refused: no poll processed yet, no targets to change",
@@ -392,6 +392,9 @@ function M.methods(App, guarded)
 		h, c = h or now.heat, c or now.cool
 		local dh, dc = h ~= now.heat, c ~= now.cool
 		if not dh and not dc then
+			if clears == true then -- the schedule's targets, already in place: the override still clears (#90)
+				self:out(self.engine:user_target(t, h, c, "both", true, nil))
+			end
 			return
 		end
 		local moved = (dh and dc) and "both" or (dh and "heat" or "cool")
@@ -407,7 +410,7 @@ function M.methods(App, guarded)
 			end
 		end
 		self:note("targets_taken", nil)
-		self:out(self.engine:user_target(t, h, c, moved, false, nil))
+		self:out(self.engine:user_target(t, h, c, moved, clears == true, nil))
 	end
 	A.user_target = guarded("user_target", A._user_target)
 

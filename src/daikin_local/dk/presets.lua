@@ -87,6 +87,49 @@ function presets.template(scale, hmin, hmax, cmin, cmax)
 		.. "</preset_fields>"
 end
 
+-- The schedule's events (TS 130/_176): <events><event preset_id preset weekday hour minute/>...</events>, weekday 0
+-- to 6 from Sunday. An event with a missing or out-of-range value is skipped. Never raises.
+presets.DAYS = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
+
+function presets.parse_events(xml)
+	local list = {}
+	if type(xml) ~= "string" then return list end
+	for attrs in xml:gmatch("<event%s([^>]*)>") do
+		local name = attr(attrs, "preset") or attr(attrs, "preset_name") or attr(attrs, "name")
+		local d, h, m = tonumber(attr(attrs, "weekday")), tonumber(attr(attrs, "hour")), tonumber(attr(attrs, "minute"))
+		if name and d and h and m and d >= 0 and d <= 6 and h >= 0 and h <= 23 and m >= 0 and m <= 59 then
+			list[#list + 1] = { preset = unescape(name), id = attr(attrs, "preset_id"), weekday = math.floor(d),
+				hour = math.floor(h), minute = math.floor(m) }
+			if #list >= 200 then break end
+		end
+	end
+	return list
+end
+
+presets.LEAD = 120 -- seconds: an event sent a little before its minute (clocks apart) is still that occurrence
+
+-- The occurrence in force at epoch time t (local time, os.date): the latest event at or before it, of `preset` when
+-- given, else of any preset. Returns its key, "<preset in lower case>|YYYY-MM-DD HH:MM", and the preset's name, or
+-- nil when no event qualifies (design 6.2 "Replay", E11).
+function presets.in_force(events, t, preset)
+	if type(events) ~= "table" or t == nil then return nil end
+	local at = t + presets.LEAD
+	local now = os.date("*t", at)
+	local now_min = (now.wday - 1) * 1440 + now.hour * 60 + now.min
+	local want = preset and tostring(preset):lower()
+	local best, back
+	for _, e in ipairs(events) do
+		if want == nil or e.preset:lower() == want then
+			local b = (now_min - (e.weekday * 1440 + e.hour * 60 + e.minute)) % 10080
+			if back == nil or b < back then best, back = e, b end
+		end
+	end
+	if not best then return nil end
+	local day = os.date("*t", at - now.sec - back * 60)
+	return string.format("%s|%04d-%02d-%02d %02d:%02d", best.preset:lower(), day.year, day.month, day.day, best.hour,
+		best.minute), best.preset
+end
+
 -- PRESET_ADD for one starter: the °F fields only; the proxy fills the °C twins (TS 130/_80: "only a driver OR UI
 -- should specify the _f or _c"; measured, #83).
 function presets.add_params(s)

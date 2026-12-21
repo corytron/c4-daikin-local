@@ -113,6 +113,9 @@ local proxy = proxy_mod.new({
 		get = function(key) return C4:PersistGetValue("proxy." .. key) end,
 		set = function(key, value) C4:PersistSetValue("proxy." .. key, value) end,
 	},
+	-- The schedule's clock: the controller's local time (dk/schedule.lua; design 6.2 "Replay").
+	time = os.time,
+	default_hold = function() return Properties["Default Hold"] end,
 })
 
 -- This driver's own devices, never a sensor source (SG12, K31): the protocol device and its proxy.
