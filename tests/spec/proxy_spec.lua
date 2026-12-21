@@ -345,15 +345,56 @@ describe("notifications from the core's ui", function()
 			local list = h.named("HVAC_STATE_CHANGED")
 			shown[#shown + 1] = list[#list].STATE
 		end
-		assert.same({ "Cool", "Cool", "Heat", "Fan", "Idle", "Idle", "Idle", "Aux Heat", "Unknown", "Unknown", "Unknown" },
-			shown)
+		assert.same({ "Cool", "Dehumidify", "Heat", "Fan", "Idle", "Idle", "Idle", "Aux Heat", "Unknown", "Unknown",
+			"Unknown" }, shown)
 		local warned = 0
 		for _, l in ipairs(h.logs) do if l[1] == "warn" then warned = warned + 1 end end
 		assert.equal(2, warned)
 		-- Every name shown is one the static capability lists.
-		for name in pairs({ Cool = 1, Heat = 1, Fan = 1, Idle = 1, ["Aux Heat"] = 1, Unknown = 1 }) do
+		for name in pairs({ Off = 1, Cool = 1, Dehumidify = 1, Heat = 1, Fan = 1, Idle = 1, ["Aux Heat"] = 1,
+			Unknown = 1 }) do
 			assert.truthy(("," .. proxy.HVAC_STATES .. ","):find("," .. name .. ",", 1, true))
 		end
+	end)
+
+	it("shows Off while the mode is off, and the state again when it is not (#92)", function()
+		local h = harness()
+		h.p.ui.mode(3)
+		h.p.ui.state(5)
+		h.p.ui.mode(0)
+		assert.equal("Off", h.named("HVAC_STATE_CHANGED")[2].STATE)
+		h.p.ui.state(3) -- whatever the thermostat says
+		assert.equal(2, #h.named("HVAC_STATE_CHANGED"))
+		h.p.ui.mode(1)
+		assert.equal("Heat", h.named("HVAC_STATE_CHANGED")[3].STATE)
+	end)
+
+	it("shows the fan running when fanState says so or the thermostat calls (T36 revisited, #92)", function()
+		local h = harness()
+		h.p.ui.mode(1)
+		local function fan() local l = h.named("FAN_STATE_CHANGED") return l[#l] and l[#l].STATE end
+		h.p.ui.fan_state(0)
+		h.p.ui.state(5)
+		assert.equal("Off", fan())
+		h.p.ui.state(3) -- heat called, fanState 0 (seen on the owner's Fit)
+		assert.equal("On", fan())
+		h.p.ui.state(6) -- waiting
+		assert.equal("Off", fan())
+		h.p.ui.fan_state(1) -- circulate
+		assert.equal("On", fan())
+		h.p.ui.fan_state(0)
+		h.p.ui.state(8)
+		assert.equal("On", fan())
+		h.p.ui.mode(0)
+		assert.equal("Off", fan())
+		assert.truthy(("," .. "Off,On" .. ","):find(",On,", 1, true))
+	end)
+
+	it("flags a heat pump when emergency heat is offered (#92)", function()
+		local h = harness()
+		h.p.ui.modes({ 0, 1, 2, 3 })
+		h.p.ui.modes({ 0, 1, 2, 3, 4 })
+		assert.same({ { HAS_HEAT_PUMP = "false" }, { HAS_HEAT_PUMP = "true" } }, h.named("HEAT_PUMP_MODE"))
 	end)
 
 	it("turns humidity on with the first value and never off (K32)", function()

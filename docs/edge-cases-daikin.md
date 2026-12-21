@@ -282,6 +282,7 @@ Every claim cites one of these. "Assumed" means no source was found.
 - **Contract today:** the state is mapped (§6); nothing more.
 - **Risk:** low to medium. A negative offset and the overcool add up in cool, so the house runs colder than either alone. The offset logic is unaffected, because it works on `tstat` − `tavg`, not on the error.
 - **Proposal: automatic.** Show "cooling (dehumidifying)" where the proxy allows it, cooling otherwise. Explain it in the manual.
+- **As built (#92):** the proxy declares Dehumidify, so `state` 2 shows as Dehumidify.
 - **Sim:** cannot (no humidity model).
 
 ### T33 Waiting states (6, 7) and compressor delay
@@ -289,6 +290,7 @@ Every claim cites one of these. "Assumed" means no source was found.
 - **Contract today:** the mapping is not given.
 - **Risk:** low.
 - **Proposal: automatic.** Show idle, with "waiting" in the extras. Never read it as a fault.
+- **As built (#92):** no extras in v1, so "waiting" is the Navigator message when nothing more pressing is shown.
 - **Sim:** covered (comfortsim §3.2 reports waiting).
 
 ### T34 Defrost, equipment faults, lockouts
@@ -310,6 +312,7 @@ Every claim cites one of these. "Assumed" means no source was found.
 - **Contract today:** **silent.** §6 lists HVAC modes but not fan modes. D21 allows `fan`, a documented key.
 - **Risk:** low.
 - **Proposal: automatic.** Auto, On and Circulate map to 0, 1 and 2 and are sent only when Control4 asks. `fanState` is not used.
+- **Revisited (#92):** the fan running is shown: On when `fanState` is 1 or `state` calls for heat, cool, aux heat or the fan, since `fanState` read 0 while the owner's Fit called for heat.
 - **Sim:** n/a.
 
 ### T37 Mode changed at the wall while an offset is applied
