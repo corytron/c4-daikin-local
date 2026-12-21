@@ -206,11 +206,51 @@ function M.preset_delete(params)
 	to_proxy("PRESET_DELETE", { NAME = tostring(params.NAME or "Test") }, params.VIA)
 end
 
+-- Dev Find Device (#94): a device's id and its variables, for setting up a sensor slot by variable watch (design 5,
+-- SG3, SG15). Reads only. Calls: C4:GetDevices (API 22_miscellaneous/_9), C4:GetDeviceVariables (_12).
+--   tools/devctl.py run "Dev Find Device" NAME="part of the device's name"
+function M.find_device(params)
+	local want = tostring(params and params.NAME or ""):lower()
+	if want == "" then
+		say("Dev Find Device: give NAME")
+		return
+	end
+	local ok, devices = pcall(C4.GetDevices, C4, {})
+	if not ok or type(devices) ~= "table" then
+		say("GetDevices failed: %s", tostring(devices))
+		return
+	end
+	local found = 0
+	for id, info in pairs(devices) do
+		local name = type(info) == "table" and tostring(info.deviceName or "") or ""
+		if name:lower():find(want, 1, true) then
+			found = found + 1
+			say("device %s \"%s\" driver %s room \"%s\"", tostring(id), name, tostring(info.driverFileName),
+				tostring(info.roomName))
+			local okv, vars = pcall(C4.GetDeviceVariables, C4, tonumber(id))
+			if okv and type(vars) == "table" then
+				for vid, v in pairs(vars) do
+					if type(v) == "table" then
+						say("  variable %s %s = %s", tostring(vid), tostring(v.name), tostring(v.value))
+					else
+						say("  variable %s = %s", tostring(vid), tostring(v))
+					end
+				end
+			else
+				say("  GetDeviceVariables failed: %s", tostring(vars))
+			end
+			if found >= 10 then break end
+		end
+	end
+	say("Dev Find Device %q: %d device(s)", want, found)
+end
+
 M.commands = {
 	Dev_Probe_Mdns = M.probe,
 	Dev_Presets = M.presets,
 	Dev_Preset_Add = M.preset_add,
 	Dev_Preset_Delete = M.preset_delete,
+	Dev_Find_Device = M.find_device,
 }
 
 return M
