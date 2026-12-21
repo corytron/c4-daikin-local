@@ -510,8 +510,9 @@ function M.methods(App, guarded)
 
 	-- The sensor weights of the preset last applied (D33, #98): { t = w, [slot] = w }, or nil for the Composer
 	-- weights. They count from the next average.
-	A.preset_weights = guarded("preset_weights", function(self, weights)
+	A.preset_weights = guarded("preset_weights", function(self, weights, name)
 		self.preset.weights = type(weights) == "table" and weights or nil
+		self.preset.name = type(name) == "string" and name or nil
 	end)
 
 	-- Every mDNS datagram of the network lands here, from any host, dozens a second (#67): nothing is done for it

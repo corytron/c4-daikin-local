@@ -389,6 +389,42 @@ local function fresh_count(app)
 	return app.sensors.fresh or 0
 end
 
+-- Why slot j is not in the last average, in a word or two (design 6.1 "Rooms, in Extras", D34); nil when it is.
+local function left_out(app, j, tstat)
+	local s, c, pr = app.sensors, app.sensors.cfg, app.preset or {}
+	if app.avg_use and app.avg_use[j] then return nil end
+	if app.excluded[j] then return "excluded" end
+	local pw = type(pr.weights) == "table" and pr.weights[j] or nil
+	if pw == 0 then return "not in " .. tostring(pr.name or "this preset") end
+	if s:_weight(j, pr.weights) == 0 then return "weight 0" end
+	if s.implausible[j] then return "implausible" end
+	if s.value[j] == nil or s.stale[j] then return "no recent reading" end
+	if c.xs and s.stuck[j] then return "stuck?" end
+	if c.xo and s.outlier[j] then return "outlier" end
+	if tstat and math.abs(s.value[j] - tstat) > c.Dg then return "far from the thermostat" end
+	if pr.rule == "only" and app.tavg then return "not occupied" end
+	return "too few sensors"
+end
+
+-- The Rooms rows for the Extras (D34): "key=text", the average first, each slot in use, then the thermostat.
+local function rooms(app, poll)
+	local units, tstat = poll and poll.units or 0, poll and poll.tstat
+	local out = { "avg=" .. (app.tavg and status.deg(app.tavg, units) or "none: the thermostat runs on its own reading") }
+	for j = 1, 8 do
+		if app.weights[j] ~= nil then
+			local v = app.sensors.value[j]
+			local why = left_out(app, j, tstat)
+			local text = v and status.deg(v, units) or ""
+			if why then text = text ~= "" and (text .. ", " .. why) or why end
+			out[#out + 1] = j .. "=" .. text
+		end
+	end
+	if tstat then
+		out[#out + 1] = "t=" .. status.deg(tstat, units) .. (app.avg_t and "" or ", not in the average")
+	end
+	return out
+end
+
 function Status:render(app)
 	if not app.engine then
 		return
@@ -396,6 +432,7 @@ function Status:render(app)
 	local p, poll = app.engine:persisted(), app.poll
 	local fresh = fresh_count(app)
 	navigator(self, app, p, poll)
+	self:ui("rooms", rooms(app, poll))
 	variables(self, app, p, poll, fresh)
 	properties(self, app, p, poll, fresh)
 	local rows = app.disc:rows()

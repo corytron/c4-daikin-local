@@ -119,7 +119,7 @@ local proxy = proxy_mod.new({
 	time = os.time,
 	default_hold = function() return Properties["Default Hold"] end,
 	sources = function() return weight_sources() end,
-	weights = function(weights) to_app("preset_weights", weights) end,
+	weights = function(weights, name) to_app("preset_weights", weights, name) end,
 })
 
 -- This driver's own devices, never a sensor source (SG12, K31): the protocol device and its proxy.
@@ -198,7 +198,7 @@ end
 -- The sources a preset weighs (D33, #98): the thermostat, always, and each slot with a source and a Weight other
 -- than Not Used, labelled with its source's device name (API 32_serial_network_device/_6), else "Slot N".
 weight_sources = function()
-	local list = { { key = "t", label = "Thermostat weight" } }
+	local list = { { key = "t", label = "Thermostat weight", name = "Thermostat" } }
 	local me = select(2, pcall(C4.GetDeviceID, C4))
 	for n = 1, slots_mod.COUNT do
 		local w = Properties[string.format("Slot %d Weight", n)]
@@ -213,7 +213,7 @@ weight_sources = function()
 		if tonumber(w) and dev and dev > 0 then
 			local ok, name = pcall(C4.GetDeviceDisplayName, C4, dev)
 			name = ok and type(name) == "string" and name ~= "" and name or string.format("Slot %d", n)
-			list[#list + 1] = { key = n, label = presets_mod.cut(name, 33) .. " weight" }
+			list[#list + 1] = { key = n, label = presets_mod.cut(name, 33) .. " weight", name = presets_mod.cut(name, 40) }
 		end
 	end
 	return list
