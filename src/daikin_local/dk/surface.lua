@@ -77,8 +77,9 @@ surface.SLOT_COMMANDS = { ["Include Sensor"] = true, ["Exclude Sensor"] = true, 
 -- write of the targets, then its own stop.
 
 -- The fields of one sensor slot: "Slot N <field>" (K47). Device, Variable, Scale and Occupancy Variable are this
--- side's (the source); Weight ("Not Used" or 0 to 10) and Status are the core's.
-surface.SLOT_FIELDS = { "Device", "Variable", "Scale", "Occupancy Variable", "Weight", "Status" }
+-- side's (the source); Weight ("Not Used" or 0 to 10) is the core's. The slot's read-only line is "Room Sensor N"
+-- (D35, #100), shown in a release while the slot is in use (dk/setup.lua).
+surface.SLOT_FIELDS = { "Device", "Variable", "Scale", "Occupancy Variable", "Weight" }
 
 -- The status property the driver itself writes (the core writes "Status" and every other read-only one).
 surface.DRIVER_STATUS = "Driver Status"

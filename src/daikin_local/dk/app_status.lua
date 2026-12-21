@@ -45,7 +45,7 @@ status.NAMES = {
 	other = {
 		found = "Found Thermostats", address = "Address", port = "Port", interval = "Poll Interval (s)",
 		nmin = "Minimum Fresh Sensors", -- "Auto" or a whole number
-		occupancy = "Occupancy Rule",   -- None, Triple, Only (one rule for every preset, design 6.2)
+		occupancy = "Occupied Rooms",   -- Count the same, Count more, Only occupied rooms (D35; one rule for all presets)
 		force = "Show Thermostat Reading", -- Yes: Navigator shows the thermostat's reading, not the average
 	},
 	-- The targets mirrored read-only (section 4.7 E6): read back at start, written by the core.
@@ -352,10 +352,20 @@ local function slot_text(app, j, units)
 	return head
 end
 
+-- Status when all is well (D35): what the house is run to, in one line.
+local function running_text(app, poll, fresh, units)
+	if app.online ~= true or not poll then return nil end
+	if app.averaging and not app.force_tstat and app.tavg then
+		return string.format("Running on the average of %d reading%s: %s", fresh, fresh == 1 and "" or "s",
+			status.deg(app.tavg, units))
+	end
+	return "Running on the thermostat's own reading: " .. status.deg(poll.tstat, units)
+end
+
 local function properties(self, app, p, poll, fresh)
 	local S, units = status.NAMES.status, poll and poll.units or 0
 	local info = app.disc:info()
-	self:prop(S.status, message(app, p, poll) or app.disc:status())
+	self:prop(S.status, message(app, p, poll) or running_text(app, poll, fresh, units) or app.disc:status())
 	self:prop(S.connection, app.disc:status()) -- the search and the pin, whatever Status has to say (DF8)
 	self:prop(S.model, info.model or "")
 	self:prop(S.firmware, info.firmware or "")
@@ -372,7 +382,10 @@ local function properties(self, app, p, poll, fresh)
 	self:prop(S.last_write, app.last_write or "none")
 	self:prop(S.fresh, tostring(fresh))
 	for j = 1, 8 do
-		self:prop("Slot " .. j .. " Status", slot_text(app, j, units))
+		local name = app.source_names and app.source_names[j]
+		local text = slot_text(app, j, units)
+		if name and app.weights[j] ~= nil then text = name .. ": " .. text end
+		self:prop("Room Sensor " .. j, text) -- D35: the read-only line of the room sensor in slot j
 	end
 	if not p.have_state then
 		return -- the mirror is left as it is until there are targets

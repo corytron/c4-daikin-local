@@ -615,7 +615,7 @@ function app.new(env)
 	local self = setmetatable({
 		env = env, t = 0, tf = 0, real = nil, interval = client.DEFAULTS.interval,
 		ecfg = {}, scfg = {}, weights = {}, excluded = {}, preset = { set = "all", rule = "none" },
-		props = {}, notes = {}, missing_at = {}, averaging = true, force_tstat = false,
+		props = {}, notes = {}, missing_at = {}, source_names = {}, averaging = true, force_tstat = false,
 	}, App)
 	for i, key in ipairs(NOTE_ORDER) do
 		self.notes[i] = { key = key }

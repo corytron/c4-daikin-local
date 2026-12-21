@@ -12,6 +12,7 @@ local common_log = require("common.log")
 local surface = require("dk.surface")
 local proxy_mod = require("dk.proxy")
 local presets_mod = require("dk.presets")
+local setup = require("dk.setup")
 local slots_mod = require("dk.slots")
 local c4env = require("dk.c4env")
 
@@ -94,6 +95,7 @@ end
 -- is given only as `true`: Director refuses a call whose fifth argument is there and no boolean, nil included
 -- ("5th parameter must be a boolean value", seen on a controller at the first load).
 local weight_sources -- set below, once the slots exist (D33, #98)
+local apply_room_sensors -- set below: Room Sensors to the slots (D35)
 local proxy = proxy_mod.new({
 	send = function(command, params, allow_empty)
 		if allow_empty then
@@ -188,11 +190,42 @@ local function ask_sensor(n)
 	end)
 end
 
+-- The Properties page (D35, #100; dk/setup.lua): a release shows what a dealer decides, the rest with Advanced
+-- Settings Shown; a dev build shows all. SetPropertyAttribs is never called in OnDriverInit (API 24/_4).
+local used_slots = {}
+local function apply_visibility()
+	if not late_init_done then return end
+	for _, row in ipairs(setup.visibility(build_kind, Properties[setup.ADVANCED_PROPERTY],
+		function(n) return used_slots[n] == true end)) do
+		pcall(C4.SetPropertyAttribs, C4, row[1], row[2] and 1 or 0)
+	end
+end
+
+-- The sources changed: the preset fields and the Extras follow (D33, D34), the core learns their names and the
+-- page shows a line for each room sensor in use (D35).
+local function sources_changed()
+	proxy:sources_changed()
+	local names, used = {}, {}
+	for _, src in ipairs(weight_sources()) do
+		if type(src.key) == "number" then
+			names[src.key] = src.name
+			used[src.key] = true
+		end
+	end
+	to_app("source_names", names)
+	local moved = false
+	for n = 1, slots_mod.COUNT do
+		if (used_slots[n] == true) ~= (used[n] == true) then moved = true end
+	end
+	used_slots = used
+	if moved then apply_visibility() end
+end
+
 local function slot_bound(n, bound, other)
 	local e, ask = slots:bound(n, bound, other, own_devices())
 	slot_event(e)
 	if ask then ask_slot(n) end
-	proxy:sources_changed()
+	sources_changed()
 end
 
 -- The sources a preset weighs (D33, #98): the thermostat, always, and each slot with a source and a Weight other
@@ -315,13 +348,17 @@ local function late_init()
 		if provider > 0 then slot_bound(n, true, provider) end
 	end
 	slot_events(slots:rewatch())
-	proxy:sources_changed() -- the weight fields, now the slots' sources are known (D33)
+	late_init_done = true
+	apply_room_sensors() -- a change made while the driver was not running (D35)
+	apply_visibility()
+	local count = setup.count_for_weight(Properties[setup.WEIGHT_PROPERTY], Properties[setup.COUNT_PROPERTY])
+	if count then pcall(C4.UpdateProperty, C4, setup.COUNT_PROPERTY, count) end -- the weight is the truth (D35)
+	sources_changed() -- the weight fields, now the slots' sources are known (D33)
 	local ok, timer = pcall(C4.SetTimer, C4, 3600000, function()
 		slot_events(slots:rewatch())
-		proxy:sources_changed() -- a source found again or lost: the weight fields follow (#98 review)
+		sources_changed() -- a source found again or lost: the weight fields follow (#98 review)
 	end, true)
 	recheck = ok and timer or nil
-	late_init_done = true
 	-- The dev loop starts last: everything above must work without it.
 	if devloop and dev_server() ~= "" then devloop.start(dev_server()) end
 end
@@ -350,8 +387,7 @@ function OnDriverRemovedFromProject()
 end
 
 -- "Slot N ..." properties are parsed by one pattern (K47); the rest go through dispatch; all reach the core.
-function OnPropertyChanged(name)
-	local value = Properties[name]
+local function property_changed(name, value)
 	local n, missing = slots:property(name, value)
 	if n then
 		slot_event(missing)
@@ -365,7 +401,61 @@ function OnPropertyChanged(name)
 		slots:forget(n)
 		ask_sensor(n)
 	end
-	if n and (field == "Weight" or field == "Device" or field == "Variable") then proxy:sources_changed() end
+	if n and (field == "Weight" or field == "Device" or field == "Variable") then sources_changed() end
+	-- D35: Count the Thermostat and Thermostat Weight are one setting seen two ways; Advanced Settings shows the rest.
+	if name == setup.COUNT_PROPERTY then
+		local w = setup.weight_for_count(value, Properties[setup.WEIGHT_PROPERTY])
+		if w then
+			pcall(C4.UpdateProperty, C4, setup.WEIGHT_PROPERTY, w)
+			to_app("property_changed", setup.WEIGHT_PROPERTY, w)
+		end
+	elseif name == setup.WEIGHT_PROPERTY then
+		local c = setup.count_for_weight(value, Properties[setup.COUNT_PROPERTY])
+		if c then pcall(C4.UpdateProperty, C4, setup.COUNT_PROPERTY, c) end
+	elseif name == setup.ADVANCED_PROPERTY then
+		apply_visibility()
+	elseif name == setup.ROOMS_PROPERTY and late_init_done then
+		apply_room_sensors()
+	end
+end
+
+function OnPropertyChanged(name)
+	property_changed(name, Properties[name])
+end
+
+-- A device's temperature and occupancy variable ids, by name (API 36_variable, C4:GetDeviceVariables).
+local function sensor_vars(id)
+	local ok, vars = pcall(C4.GetDeviceVariables, C4, id)
+	if not ok or type(vars) ~= "table" then return nil end
+	local tv, ov
+	for vid, v in pairs(vars) do
+		local vname = type(v) == "table" and v.name
+		if vname == setup.TEMPERATURE_VARIABLE then tv = tonumber(vid) end
+		if vname == setup.OCCUPANCY_VARIABLE then ov = tonumber(vid) end
+	end
+	return tv, ov
+end
+
+-- Room Sensors (D35, #100): the sensors ticked take a slot each and keep it; one unticked gives its slot back. The
+-- slot properties are written as a dealer would (UpdateProperty, then the same path as OnPropertyChanged).
+apply_room_sensors = function()
+	local ids = setup.parse_ids(Properties[setup.ROOMS_PROPERTY])
+	local prev = setup.parse_ids(select(2, pcall(C4.PersistGetValue, C4, "room_sensors")))
+	local now = {}
+	for n = 1, slots_mod.COUNT do
+		now[n] = { device = tonumber(Properties[string.format("Slot %d Device", n)]),
+			used = tonumber(Properties[string.format("Slot %d Weight", n)]) ~= nil, bound = slots:is_bound(n) }
+		if now[n].device and now[n].device <= 0 then now[n].device = nil end
+	end
+	local writes, full, missing = setup.assign(ids, prev, now, sensor_vars)
+	for _, w in ipairs(writes) do
+		pcall(C4.UpdateProperty, C4, w[1], w[2])
+		property_changed(w[1], w[2])
+	end
+	for _, id in ipairs(full) do log("warn", "room sensor %d has no free slot: eight are in use", id) end
+	for _, id in ipairs(missing) do log("warn", "room sensor %d has no %s variable", id, setup.TEMPERATURE_VARIABLE) end
+	pcall(C4.PersistSetValue, C4, "room_sensors", table.concat(ids, ","))
+	if #writes > 0 then log("info", "room sensors: %d picked, %d slot setting(s) written", #ids, #writes) end
 end
 
 function ExecuteCommand(command, params)

@@ -515,6 +515,11 @@ function M.methods(App, guarded)
 		self.preset.name = type(name) == "string" and name or nil
 	end)
 
+	-- The device names of the slots' sources, { [slot] = name }, for the Room Sensor lines (D35, #100).
+	A.source_names = guarded("source_names", function(self, names)
+		self.source_names = type(names) == "table" and names or {}
+	end)
+
 	-- Every mDNS datagram of the network lands here, from any host, dozens a second (#67): nothing is done for it
 	-- beyond the listener's own bounded work. No clock, no render, no save: an accepted thermostat reaches the
 	-- core through on_heard and the discovery's guarded callbacks, which settle.
@@ -585,7 +590,9 @@ function M.methods(App, guarded)
 		end
 	end
 
-	local RULES = { None = "none", Triple = "triple", Only = "only" }
+	-- Occupied Rooms (D35) in a dealer's words; the older Occupancy Rule values are still taken.
+	local RULES = { None = "none", Triple = "triple", Only = "only",
+		["Count the same"] = "none", ["Count more"] = "triple", ["Only occupied rooms"] = "only" }
 
 	function A:_property_changed(name, value)
 		local O = NAMES.other
