@@ -38,6 +38,7 @@
 --                                  is not the polled one (a pick, a follow); without it such a read fails
 --   env.ask_sensor(slot)           asks a slot's source for its value (SG6, SG14); the answer comes back later
 --                                  through core:sensor_report
+--   env.ui.rooms(list)             the Rooms rows of the Extras, "key=text": avg, a slot number, t (D34)
 --   env.found_list(rows)           Found Thermostats' rows, a list of texts (a list property: C4:UpdatePropertyList)
 --
 -- Methods the Control4 side calls:
@@ -57,7 +58,8 @@
 --   core:sensor_report(slot, value, scale, info)   scale "C", "F" or "F10" (tenths of °F); converted to cC (SG3).
 --                                  info is reserved, optional and ignored: { last_known = bool, timestamp = seconds }
 --   core:sensor_occupancy(slot, bool)
---   core:preset_weights(table or nil)    the sensor weights of the preset last applied, { t = w, [slot] = w } (D33)
+--   core:preset_weights(table or nil, name)   the sensor weights of the preset last applied, { t = w, [slot] = w },
+--                                  and its name (D33, D34)
 --   core:sensor_unavailable(slot, why)   why optional: "source missing", "own device", "unbound", "unavailable";
 --                                  "source missing" fires "Sensor Source Missing", at most once per slot per hour
 --   core:property_changed(name, value)       every input property of section 6.3 (names: app.NAMES)
@@ -325,8 +327,10 @@ function App:on_poll(poll)
 	-- §5.2 tick: the reading of a poll the engine processes, none from one it does not.
 	local tstat = allowed and poll.tstat or nil
 	self.sensors:tick(t, tstat)
-	local tavg = self.sensors:average(t, self.preset, tstat)
+	local tavg, use, _, used_t = self.sensors:average(t, self.preset, tstat)
 	self.tavg = tavg
+	self.avg_use, self.avg_t = {}, used_t == true -- what the last average counted, for the Rooms rows (D34)
+	for _, j in ipairs(use or {}) do self.avg_use[j] = true end
 	self:drain()
 	self:poll_seen(poll, tavg, allowed and true or false)
 	if not allowed then

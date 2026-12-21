@@ -872,6 +872,39 @@ describe("presets (design 6.2, #88)", function()
 		assert.same({ { [1] = 5 }, "Home" }, f.weights[#f.weights])
 	end)
 
+	-- Rooms in Extras (design 6.1, D34, #108).
+	it("shows the rooms in Extras: setup once per shape, then the state alone", function()
+		local srcs = { { key = "t", label = "Thermostat weight", name = "Thermostat" },
+			{ key = 1, label = "Bed & Bath weight", name = "Bed & Bath" } }
+		local f = fixture({ sources = function() return srcs end })
+		f.clear()
+		f.p.ui.rooms({ "avg=68.6 °F", "1=69.0 °F", "t=68.2 °F", "2=70.0 °F" }) -- slot 2 has no source: not shown
+		local caps = f.named("DYNAMIC_CAPABILITIES_CHANGED")
+		assert.equal("true", caps[#caps].HAS_EXTRAS)
+		assert.equal('<extras_setup><extra><section label="Rooms">'
+			.. '<object type="text" id="room_avg" label="Average" value="68.6 °F"/>'
+			.. '<object type="text" id="room_1" label="Bed &amp; Bath" value="69.0 °F"/>'
+			.. '<object type="text" id="room_t" label="Thermostat" value="68.2 °F"/>'
+			.. "</section></extra></extras_setup>", f.named("EXTRAS_SETUP_CHANGED")[1].XML)
+		assert.same({}, f.named("EXTRAS_STATE_CHANGED"))
+		f.clear()
+		f.p.ui.rooms({ "avg=68.6 °F", "1=69.0 °F", "t=68.2 °F" }) -- nothing changed: nothing sent
+		f.p.ui.rooms({ "avg=68.6 °F", "1=69.0 °F, not in Sleep", "t=68.2 °F" })
+		assert.same({}, f.named("EXTRAS_SETUP_CHANGED"))
+		assert.equal('<extras_state><extra><object id="room_avg" value="68.6 °F"/>'
+			.. '<object id="room_1" value="69.0 °F, not in Sleep"/><object id="room_t" value="68.2 °F"/>'
+			.. "</extra></extras_state>", f.named("EXTRAS_STATE_CHANGED")[1].XML)
+		-- A source gone: the setup again; a refresh sends it all again.
+		srcs[2] = nil
+		f.clear()
+		f.p:sources_changed()
+		assert.equal(1, #f.named("EXTRAS_SETUP_CHANGED"))
+		assert.is_nil(f.named("EXTRAS_SETUP_CHANGED")[1].XML:find("room_1", 1, true))
+		f.clear()
+		f.p:refresh()
+		assert.equal(1, #f.named("EXTRAS_SETUP_CHANGED"))
+	end)
+
 	-- Hold and the schedule's events (design 6.2; K20, K21, E11; D31; #90). The clock is Monday 2026-12-21 07:00.
 	local function event(name, day, hour, minute)
 		return string.format('<event preset_id="1" preset="%s" weekday="%d" hour="%d" minute="%d"/>', name, day, hour,

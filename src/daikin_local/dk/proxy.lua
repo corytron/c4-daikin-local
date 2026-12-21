@@ -349,14 +349,18 @@ function P:send_caps()
 end
 
 -- The preset field template in the proxy's scale, once the limits are known (TS 120/_260; dk.presets.template).
+-- The sources in use, as opts.sources gives them (D33); an empty list without it or when it raises.
+function P:source_list()
+	if type(self._sources) ~= "function" then return {} end
+	local ok, list = pcall(self._sources)
+	if ok and type(list) == "table" then return list end
+	return {}
+end
+
 function P:send_template()
 	local l = self.held.limits
 	if not l then return end
-	local sources = {}
-	if type(self._sources) == "function" then
-		local ok, list = pcall(self._sources)
-		if ok and type(list) == "table" then sources = list end
-	end
+	local sources = self:source_list()
 	local xml
 	if self:scale() == "F" then
 		xml = presets.template("F", proxy.f_inward(l[1], false), proxy.f_inward(l[2], true),
@@ -395,6 +399,53 @@ end
 
 function P:sources_changed()
 	self:send_template()
+	self:send_extras()
+end
+
+-- Extras: the read-only Rooms section (design 6.1 "Rooms, in Extras", D34, #108) ------------------------------------
+
+local function xml_attr(text)
+	return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
+end
+
+-- The rows the core sent (ui.rooms), in order: the average, each source in use, the thermostat. The setup (ids and
+-- labels, with the values of the moment) goes again only when the rows' sources change; otherwise only the state.
+function P:send_extras()
+	local rows = self.held.rooms
+	if not rows then return end
+	local names = { avg = "Average" }
+	for _, src in ipairs(self:source_list()) do names[tostring(src.key)] = src.name or src.label end
+	local objs = {}
+	local function add(key)
+		local text = rows[key]
+		if text ~= nil and names[key] then
+			objs[#objs + 1] = { id = "room_" .. key, label = names[key], value = text }
+		end
+	end
+	add("avg")
+	for j = 1, 8 do add(tostring(j)) end
+	add("t")
+	local shape, setup, state = {}, {}, {}
+	for _, o in ipairs(objs) do
+		shape[#shape + 1] = o.id .. "=" .. o.label
+		setup[#setup + 1] = string.format('<object type="text" id="%s" label="%s" value="%s"/>', o.id,
+			xml_attr(o.label), xml_attr(o.value))
+		state[#state + 1] = string.format('<object id="%s" value="%s"/>', o.id, xml_attr(o.value))
+	end
+	local shape_text = table.concat(shape, "|")
+	local state_xml = "<extras_state><extra>" .. table.concat(state) .. "</extra></extras_state>"
+	if self.sent.extras_shape ~= shape_text then
+		self.sent.extras_shape = shape_text
+		self:caps({ HAS_EXTRAS = true })
+		local setup_xml = '<extras_setup><extra><section label="Rooms">' .. table.concat(setup)
+			.. "</section></extra></extras_setup>"
+		self.sent.extras_setup = nil
+		self:notify("extras_setup", setup_xml, "EXTRAS_SETUP_CHANGED", { XML = setup_xml })
+		self:say("debug", "extras setup: %s", setup_xml)
+		self.sent.extras_state = state_xml -- the setup carries the values
+		return
+	end
+	self:notify("extras_state", state_xml, "EXTRAS_STATE_CHANGED", { XML = state_xml })
 end
 
 function P:load_weights()
@@ -664,6 +715,7 @@ function P:refresh()
 	self:send_state()
 	self:send_humidity()
 	self:send_message()
+	self:send_extras()
 	self:send_online()
 end
 
@@ -703,6 +755,17 @@ function P:make_ui()
 	ui.state = method(function(s)
 		me.held.state = tonumber(s) or s
 		me:send_state()
+	end)
+	-- The Rooms rows (D34): a list of "key=text", key avg, a slot number or t.
+	ui.rooms = method(function(list)
+		if type(list) ~= "table" then return end
+		local rows = {}
+		for _, item in ipairs(list) do
+			local k, text = tostring(item):match("^([^=]+)=(.*)$")
+			if k then rows[k] = text end
+		end
+		me.held.rooms = rows
+		me:send_extras()
 	end)
 	-- Always sent: the core calls fan again after a refused change so Navigator snaps back (app_start set_fan).
 	-- Not in the brief's interface: the thermostat's `fanState` (#92).
