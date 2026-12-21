@@ -592,8 +592,8 @@ function P:run_preset(params)
 end
 
 -- SET_PRESETS (TS 130/_187): the whole list, after every change in Control4 and when the driver connects. The
--- active preset edited applies its new targets, renamed keeps its place under the new name, deleted is no longer
--- shown and the targets stay (K22).
+-- active preset edited applies its new targets under any hold (shown, its targets are its own: #110), renamed keeps
+-- its place under the new name, deleted is no longer shown and the targets stay (K22).
 function P:take_presets(params)
 	local xml = tostring(params.XML or "")
 	local old = self.by_name
@@ -635,8 +635,7 @@ function P:take_presets(params)
 		else
 			if now.name ~= name then self:set_active(now.name) end -- renamed by case only
 			local h, c = self:targets(now)
-			self:load_hold()
-			if self.hold == "Off" and old and old[key] and not same_targets(old[key], now) and (h ~= nil or c ~= nil) then
+			if old and old[key] and not same_targets(old[key], now) and (h ~= nil or c ~= nil) then
 				self:say("info", "preset %s was edited: heat %s, cool %s applied", now.name, deg(self, h), deg(self, c))
 				self:own("user_target", h, c)
 			end
