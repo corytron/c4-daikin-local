@@ -12,6 +12,7 @@
 local surface = {}
 
 surface.PROXY_BINDING = 5001        -- thermostatV2, class THERMOSTAT (design 6.1, K1)
+surface.ROOM_BINDING = 7000         -- Room Selection on the proxy: rooms pick this thermostat (#112)
 surface.MDNS_BINDING = 6001         -- the dynamic network binding to the mDNS group (dk/mdns.lua; not in driver.xml)
 surface.SLOT_COUNT = 8
 surface.FIRST_SLOT_BINDING = 101    -- Slot N Temperature is 100 + N (K38; control bindings are 1 to 999, XML

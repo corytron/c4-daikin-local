@@ -1473,6 +1473,26 @@
 	<!-- 5001 the proxy; 101 to 108 the slots' temperature inputs, consumers of TEMPERATURE_VALUE (K38; the guide's
 	     110_thermostat_connection_classes/_2). Ids fixed forever (K48). -->
 	<connections>
+		<!-- The room connection (#112): a room's Temperature and Temperature Control pick this thermostat. On the proxy's
+		     binding, as the XML guide's room example (15_common_xml/_34-connections.md). -->
+		<connection proxybindingid="5001">
+			<id>7000</id>
+			<facing>6</facing>
+			<connectionname>Room Selection</connectionname>
+			<type>7</type>
+			<consumer>False</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE</classname>
+				</class>
+				<class>
+					<classname>TEMPERATURE_CONTROL</classname>
+				</class>
+			</classes>
+		</connection>
 		<connection>
 			<id>5001</id>
 			<facing>6</facing>

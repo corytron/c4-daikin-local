@@ -32,6 +32,7 @@ is no release yet.
 - A room sensor in a steady room no longer drops out of the average after 30 minutes: the driver reads the sensor again every 15 minutes, and a sensor that still answers counts as fresh even when its temperature has not changed (#101).
 - The thermostat's Extras page in the Control4 app shows a read-only Rooms list: the average first, then each room sensor and the thermostat's own reading, with a short reason beside any that the average leaves out (#108).
 - A much shorter Composer page: pick the ecobee room sensors by room and name (Room Sensors), say whether the thermostat's own reading counts (Count the Thermostat), how occupied rooms count, and the default hold. Each room sensor in use gets a read-only line with its reading. The tuning settings keep working behind Advanced Settings, and Status says in one line what the house is running on (#100).
+- The thermostat can now be a room's thermostat in Composer (a room's Temperature and Temperature Control connections; #112).
 
 ### Known limits
 
