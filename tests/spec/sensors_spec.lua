@@ -512,6 +512,15 @@ describe("dk.sensors", function()
 			assert.same({ 2000, false }, { tavg, used_t })
 		end)
 
+		it("judges Auto's least number by the preset: one room, or the thermostat alone, is enough (review)", function()
+			local m = make({ tweight = 0, slots = { { weight = 1 }, { weight = 1 }, { weight = 1 } } })
+			m:report(10, 1, 2000)
+			assert.is_nil((m:average(20, {}, 2200))) -- three configured, one fresh: too few
+			assert.equal(2000, (m:average(20, { weights = { [2] = 0, [3] = 0 } }, 2200)))
+			assert.equal(2200, (m:average(20, { weights = { [1] = 0, [2] = 0, [3] = 0, t = 1 } }, 2200)))
+			assert.equal(1, m.fresh)
+		end)
+
 		it("refuses a thermostat weight outside 0 to 10", function()
 			assert.has_error(function() make({ tweight = 11 }) end)
 			assert.has_error(function() make({ tweight = 1.5 }) end)

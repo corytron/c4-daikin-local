@@ -83,6 +83,15 @@ end
 
 presets.LABEL_LEN = 40
 
+-- At most n bytes of a UTF-8 text, never cut inside a character.
+function presets.cut(text, n)
+	text = tostring(text or "")
+	if #text <= n then return text end
+	local i = n + 1
+	while i > 1 and text:byte(i) and text:byte(i) >= 0x80 and text:byte(i) < 0xC0 do i = i - 1 end
+	return text:sub(1, i - 1)
+end
+
 function presets.template(scale, hmin, hmax, cmin, cmax, sources)
 	local sfx, res = "f", "1"
 	if scale == "C" then sfx, res = "c", "0.5" end
@@ -92,7 +101,7 @@ function presets.template(scale, hmin, hmax, cmin, cmax, sources)
 	end
 	local out = { "<preset_fields>", field("heat", "Heat", hmin, hmax), field("cool", "Cool", cmin, cmax) }
 	for _, src in ipairs(sources or {}) do
-		local label = tostring(src.label or ""):gsub("%c", " "):sub(1, presets.LABEL_LEN)
+		local label = presets.cut((tostring(src.label or ""):gsub("%c", " ")), presets.LABEL_LEN)
 		out[#out + 1] = string.format('<field id="weight_%s" type="number" label="%s" min="0" max="10" res="1"/>',
 			tostring(src.key), escape(label))
 	end

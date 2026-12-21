@@ -163,6 +163,8 @@ end
 
 function P:attach(app)
 	self.app = app
+	self.weights_sent = nil -- a hand-on before the core existed was lost (#98 review)
+	self:push_weights()
 end
 
 -- Send `command` unless what it carries under `key` was the last thing sent under that key.
@@ -589,13 +591,16 @@ function P:follow_weights(by)
 	self:load_weights()
 	local name = self.weights_name
 	if name and not by[name:lower()] then
+		local renamed
 		for _, p in ipairs(self.list) do
-			if p.previous and p.previous:lower() == name:lower() then
-				self:say("info", "the sensor weights follow preset %s, now named %s", name, p.name)
-				self.weights_name = p.name
-				self:keep("weights", p.name)
-			end
+			if p.previous and p.previous:lower() == name:lower() then renamed = p.name end
 		end
+		if renamed then
+			self:say("info", "the sensor weights follow preset %s, now named %s", name, renamed)
+		end
+		-- Deleted: forgotten, so a new preset of that name later does not take its place (#98 review).
+		self.weights_name = renamed
+		self:keep("weights", renamed)
 	elseif name and by[name:lower()].name ~= name then
 		self.weights_name = by[name:lower()].name
 		self:keep("weights", self.weights_name)

@@ -143,8 +143,9 @@ local function config(cfg)
 			c.configured = c.configured + 1
 		end
 	end
+	c.nmin_auto = cfg.nmin == nil
 	if cfg.nmin == nil then
-		c.nmin = c.configured >= 3 and 2 or 1 -- SG10
+		c.nmin = c.configured >= 3 and 2 or 1 -- SG10; average judges it again per preset (D33)
 	elseif whole(cfg.nmin) and cfg.nmin >= 0 then
 		c.nmin = cfg.nmin
 	else
@@ -417,9 +418,8 @@ end
 
 -- 4 (SG10): below the least number, an event on entry (one an hour at most) and every day
 -- while it lasts (SG8). Call average once per poll.
-function Sensors:_too_few(now, count)
-	local c = self.cfg
-	if c.configured == 0 then
+function Sensors:_too_few(now, count, nmin, in_use)
+	if in_use == 0 then
 		return
 	end
 	if self.few_since == nil then
@@ -431,7 +431,7 @@ function Sensors:_too_few(now, count)
 		return
 	end
 	self.ev_few = now
-	self.events[#self.events + 1] = { kind = "too_few", now = now, count = count, nmin = c.nmin, since = self.few_since }
+	self.events[#self.events + 1] = { kind = "too_few", now = now, count = count, nmin = nmin, since = self.few_since }
 end
 
 function Sensors:average(now, preset, tstat)
@@ -443,10 +443,21 @@ function Sensors:average(now, preset, tstat)
 	local rule = RULES[preset.rule] and preset.rule or "none"
 	local cnt = self:_counted(now, preset.set, tstat, preset.weights)
 	-- D33: the thermostat is one more source when its weight is above 0 and its reading is present.
-	local tw = tstat ~= nil and (preset_weight(preset.weights, "t") or c.tweight) or 0
+	local tw_set = preset_weight(preset.weights, "t") or c.tweight
+	local tw = tstat ~= nil and tw_set or 0
 	local count = #cnt + (tw > 0 and 1 or 0)
-	if count < c.nmin then
-		self:_too_few(now, count)
+	self.fresh = count
+	-- SG10 on Auto, per preset (D33): the slots configured, less those the preset sets to 0, and the thermostat
+	-- when weighed; so a preset of one room or of the thermostat alone is not "too few". With no preset weights and
+	-- the thermostat out this is section 5.2's count, the one the GPU model replays.
+	local in_use = tw_set > 0 and 1 or 0
+	for j = 1, N do
+		if c.slots[j] and preset_weight(preset.weights, j) ~= 0 then in_use = in_use + 1 end
+	end
+	local nmin = c.nmin
+	if c.nmin_auto then nmin = in_use >= 3 and 2 or 1 end
+	if count < nmin then
+		self:_too_few(now, count, nmin, in_use)
 		return nil, {}, {}, false
 	end
 	self.few_since = nil

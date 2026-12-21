@@ -383,15 +383,10 @@ local function properties(self, app, p, poll, fresh)
 	self:prop(M.override, p.override and "Yes" or "No")
 end
 
--- The slots that count now: a weight above 0, a value, not stale (section 6.3 "fresh sensor count").
+-- The sources the last average counted (section 6.3 "fresh sensor count"): the preset's weights, the thermostat
+-- and every exclusion included (D33).
 local function fresh_count(app)
-	local n, s = 0, app.sensors
-	for j = 1, 8 do
-		if (app.weights[j] or 0) > 0 and not app.excluded[j] and s.value[j] ~= nil and not s.stale[j] then
-			n = n + 1
-		end
-	end
-	return n
+	return app.sensors.fresh or 0
 end
 
 function Status:render(app)

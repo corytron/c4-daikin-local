@@ -11,6 +11,7 @@ local dispatch = require("common.dispatch")
 local common_log = require("common.log")
 local surface = require("dk.surface")
 local proxy_mod = require("dk.proxy")
+local presets_mod = require("dk.presets")
 local slots_mod = require("dk.slots")
 local c4env = require("dk.c4env")
 
@@ -212,7 +213,7 @@ weight_sources = function()
 		if tonumber(w) and dev and dev > 0 then
 			local ok, name = pcall(C4.GetDeviceDisplayName, C4, dev)
 			name = ok and type(name) == "string" and name ~= "" and name or string.format("Slot %d", n)
-			list[#list + 1] = { key = n, label = name:sub(1, 33) .. " weight" }
+			list[#list + 1] = { key = n, label = presets_mod.cut(name, 33) .. " weight" }
 		end
 	end
 	return list
@@ -315,7 +316,10 @@ local function late_init()
 	end
 	slot_events(slots:rewatch())
 	proxy:sources_changed() -- the weight fields, now the slots' sources are known (D33)
-	local ok, timer = pcall(C4.SetTimer, C4, 3600000, function() slot_events(slots:rewatch()) end, true)
+	local ok, timer = pcall(C4.SetTimer, C4, 3600000, function()
+		slot_events(slots:rewatch())
+		proxy:sources_changed() -- a source found again or lost: the weight fields follow (#98 review)
+	end, true)
 	recheck = ok and timer or nil
 	late_init_done = true
 	-- The dev loop starts last: everything above must work without it.
