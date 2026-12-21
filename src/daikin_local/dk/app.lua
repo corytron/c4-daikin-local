@@ -63,7 +63,8 @@
 --
 -- Writes: the client asks again, as each write leaves its queue, whether writes are allowed (dk.client may_write),
 -- so a write waiting when identity falls in doubt or another thermostat is picked never goes out (DF9, E7).
--- Not built (owner, 2026-12-19): presets, schedule and hold (section 6.2); one sensor set, "all".
+-- Not built: the schedule's events and hold (section 6.2, #80); one sensor set, "all". Presets are dk/proxy.lua's:
+-- a preset's targets reach the core through user_target (#88).
 
 local sensors = require("dk.sensors")
 local client = require("dk.client")

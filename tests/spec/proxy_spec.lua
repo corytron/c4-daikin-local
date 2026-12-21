@@ -229,35 +229,16 @@ describe("commands from Navigator and programming", function()
 		assert.same({ { "set_fan", 2 }, { "set_fan", 1 }, { "set_fan", 0 } }, h.calls)
 	end)
 
-	it("takes no hold, no preset and no scale change in this build", function()
+	it("takes no hold and no scale change, and applies no schedule event, in this build", function()
 		local h = harness()
 		h.p.ui.units(0)
 		h.clear()
-		for _, c in ipairs({ "SET_MODE_HOLD", "SET_HOLD_MODE", "SET_PRESET", "SET_EVENT", "SET_EVENTS", "SET_PRESETS" }) do
+		for _, c in ipairs({ "SET_MODE_HOLD", "SET_HOLD_MODE", "SET_EVENT", "SET_EVENTS" }) do
 			assert.is_true(h.p:received(c, { MODE = "Permanent", PRESET = "Away" }))
 		end
 		h.p:received("SET_SCALE", { SCALE = "CELSIUS" })
 		assert.same({}, h.calls)
 		assert.same({ { SCALE = "FAHRENHEIT" } }, h.named("SCALE_CHANGED"))
-	end)
-
-	it("names the presets SET_PRESETS carries, and applies none (#83)", function()
-		local h = harness()
-		h.clear()
-		local xml = '<presets><preset preset_id="1" name="Home" preset_fields="&lt;preset_fields/&gt;"/>'
-			.. '<preset preset_id="2" previous_name="Out" name="Away" preset_fields="&lt;preset_fields/&gt;"/></presets>'
-		assert.is_true(h.p:received("SET_PRESETS", { XML = xml }))
-		assert.is_true(h.p:received("SET_PRESETS", {}))
-		-- As OS 3.4.2 sends it (measured, #83): no preset_id.
-		assert.is_true(h.p:received("SET_PRESETS", { XML = '<presets><preset name="Test" preset_fields="&lt;'
-			.. 'preset_fields&gt;&lt;field id=&quot;heat_setpoint_f&quot; value=&quot;68&quot;/&gt;'
-			.. '&lt;/preset_fields&gt;"/></presets>' }))
-		assert.same({}, h.calls)
-		local infos = {}
-		for _, l in ipairs(h.logs) do if l[1] == "info" then infos[#infos + 1] = l[2] end end
-		assert.matches("2 preset%(s%) %[Home, Away%]", infos[1])
-		assert.matches("0 preset%(s%) %[%]", infos[2])
-		assert.matches("1 preset%(s%) %[Test%]", infos[3])
 	end)
 
 	it("maps the remote sensor switch to averaging (K34)", function()
@@ -405,8 +386,8 @@ describe("notifications from the core's ui", function()
 		h.p.ui.delta(200)
 		local caps = h.named("DYNAMIC_CAPABILITIES_CHANGED")
 		assert.equal(2, #caps)
-		assert.same({ HEAT_SETPOINT_MIN_F = "50", HEAT_SETPOINT_MAX_F = "86", COOL_SETPOINT_MIN_F = "54",
-			COOL_SETPOINT_MAX_F = "90", HEAT_SETPOINT_MIN_C = "10", HEAT_SETPOINT_MAX_C = "30", COOL_SETPOINT_MIN_C = "12",
+		assert.same({ CAN_PRESET = "true", CAN_PRESET_SCHEDULE = "true", HEAT_SETPOINT_MIN_F = "50",
+			HEAT_SETPOINT_MAX_F = "86", COOL_SETPOINT_MIN_F = "54", COOL_SETPOINT_MAX_F = "90", HEAT_SETPOINT_MIN_C = "10", HEAT_SETPOINT_MAX_C = "30", COOL_SETPOINT_MIN_C = "12",
 			COOL_SETPOINT_MAX_C = "32", CAN_CHANGE_SCALE = "false", HEAT_SETPOINT_RESOLUTION_F = "1",
 			HEAT_SETPOINT_RESOLUTION_C = "0.5", COOL_SETPOINT_RESOLUTION_F = "1", COOL_SETPOINT_RESOLUTION_C = "0.5",
 			TEMPERATURE_RESOLUTION_F = "1", TEMPERATURE_RESOLUTION_C = "0.5" }, caps[1])
@@ -436,13 +417,12 @@ describe("notifications from the core's ui", function()
 		assert.is_true(list[2][3])
 	end)
 
-	it("sends nothing for presets or preset scheduling (K19)", function()
+	it("switches presets on at the first refresh, the template waiting for the limits (K19, #88)", function()
 		local h = harness()
 		h.p:refresh()
-		for _, caps in ipairs(h.named("DYNAMIC_CAPABILITIES_CHANGED")) do
-			assert.is_nil(caps.CAN_PRESET)
-			assert.is_nil(caps.CAN_PRESET_SCHEDULE)
-		end
+		assert.equal("true", h.named("DYNAMIC_CAPABILITIES_CHANGED")[1].CAN_PRESET)
+		assert.equal("true", h.named("DYNAMIC_CAPABILITIES_CHANGED")[1].CAN_PRESET_SCHEDULE)
+		assert.same({}, h.named("PRESET_FIELDS_CHANGED"))
 	end)
 
 	it("re-sends everything it holds on refresh, capabilities first, and nothing new without it (K9, K13)", function()
@@ -465,7 +445,8 @@ describe("notifications from the core's ui", function()
 		assert.equal("DYNAMIC_CAPABILITIES_CHANGED", order[1])
 		for _, c in ipairs({ "SCALE_CHANGED", "ALLOWED_HVAC_MODES_CHANGED", "ALLOWED_FAN_MODES_CHANGED",
 			"FAN_MODE_CHANGED", "HVAC_MODE_CHANGED", "HEAT_SETPOINT_CHANGED", "COOL_SETPOINT_CHANGED",
-			"TEMPERATURE_CHANGED", "HVAC_STATE_CHANGED", "HUMIDITY_CHANGED", "MESSAGE_CHANGED", "CONNECTION" }) do
+			"TEMPERATURE_CHANGED", "HVAC_STATE_CHANGED", "HUMIDITY_CHANGED", "MESSAGE_CHANGED", "CONNECTION",
+			"PRESET_FIELDS_CHANGED", "PRESET_CHANGED" }) do
 			assert.equal(1, #h.named(c), c)
 		end
 		assert.same({ CONNECTED = "true" }, h.named("CONNECTION")[1])
@@ -479,5 +460,231 @@ describe("notifications from the core's ui", function()
 		local h = harness()
 		h.p:refresh()
 		assert.same({ { CONNECTED = "false" } }, h.named("CONNECTION"))
+	end)
+end)
+
+-- Presets (design 6.2, #88). A core that does what dk.app does with a target: the new targets come back as
+-- ui.setpoints at once (the core settles after every entry point), unless it refuses them.
+describe("presets (design 6.2, #88)", function()
+	local function fixture(opts)
+		opts = opts or {}
+		local sent, calls, logs, device, store = {}, {}, {}, {}, { ["preset"] = opts.saved }
+		local p
+		p = proxy.new({
+			send = function(command, params, allow_empty) sent[#sent + 1] = { command, params, allow_empty } end,
+			log = function(level, text) logs[#logs + 1] = { level, text } end,
+			send_device = function(command, params) device[#device + 1] = { command, params } end,
+			store = { get = function(k) return store[k] end, set = function(k, v) store[k] = v end },
+		})
+		local core = { heat = 2060, cool = 2500, refuse = false }
+		p:attach({ user_target = function(_, heat, cool)
+			calls[#calls + 1] = { "user_target", heat, cool }
+			if core.refuse then p.ui.setpoints(core.heat, core.cool) return end
+			core.heat, core.cool = heat or core.heat, cool or core.cool
+			p.ui.setpoints(core.heat, core.cool)
+		end })
+		p.ui.units(opts.units or 0)
+		p.ui.limits(1000, 3000, 1220, 3220) -- 50 to 86 °F, 54 to 90 °F (design 2.1)
+		if not opts.no_targets then p.ui.setpoints(core.heat, core.cool) end
+		local f = { p = p, sent = sent, calls = calls, logs = logs, device = device, store = store, core = core }
+		function f.clear()
+			for k in pairs(sent) do sent[k] = nil end
+			for k in pairs(calls) do calls[k] = nil end
+			for k in pairs(logs) do logs[k] = nil end
+			for k in pairs(device) do device[k] = nil end
+		end
+		function f.named(command)
+			local out = {}
+			for _, x in ipairs(sent) do if x[1] == command then out[#out + 1] = x[2] end end
+			return out
+		end
+		function f.last_preset()
+			local all = f.named("PRESET_CHANGED")
+			return all[#all] and all[#all].NAME
+		end
+		function f.logged(level, pattern)
+			for _, l in ipairs(logs) do if l[1] == level and l[2]:match(pattern) then return true end end
+			return false
+		end
+		return f
+	end
+
+	local function field(id, v) return "&lt;field id=&quot;" .. id .. "&quot; value=&quot;" .. v .. "&quot;/&gt;" end
+	local function preset(name, heat, cool, extra)
+		return '<preset ' .. (extra or "") .. 'name="' .. name .. '" preset_fields="&lt;preset_fields&gt;'
+			.. (heat and field("heat_setpoint_f", heat) or "") .. (cool and field("cool_setpoint_f", cool) or "")
+			.. '&lt;/preset_fields&gt;"/>'
+	end
+	local function list(...) return { XML = "<presets>" .. table.concat({ ... }) .. "</presets>" } end
+	local HOME, AWAY = preset("Home", 69, 77), preset("Away", 64, 80)
+
+	it("switches presets and their scheduling on with a template in the proxy's scale (K19, C2)", function()
+		local f = fixture()
+		local caps = {}
+		for _, c in ipairs(f.named("DYNAMIC_CAPABILITIES_CHANGED")) do
+			for k, v in pairs(c) do caps[k] = v end
+		end
+		assert.equal("true", caps.CAN_PRESET)
+		assert.equal("true", caps.CAN_PRESET_SCHEDULE)
+		local xml = f.named("PRESET_FIELDS_CHANGED")[1].XML
+		assert.matches('id="heat_setpoint_f" type="number" label="Heat" min="50" max="86" res="1"', xml, 1, true)
+		assert.matches('id="cool_setpoint_f" type="number" label="Cool" min="54" max="90" res="1"', xml, 1, true)
+		f.clear()
+		f.p.ui.units(1)
+		xml = f.named("PRESET_FIELDS_CHANGED")[1].XML
+		assert.matches('id="heat_setpoint_c" type="number" label="Heat" min="10" max="30" res="0.5"', xml, 1, true)
+		assert.not_matches("_setpoint_f", xml)
+	end)
+
+	it("reads the list by name, as OS 3.4.2 sends it, and runs a preset (TS 130/_186, _187)", function()
+		local f = fixture()
+		f.p:received("SET_PRESETS", list(HOME, AWAY))
+		assert.is_true(f.logged("info", "presets from Control4: 2 %[Home 69F/77F, Away 64F/80F%]"))
+		f.clear()
+		f.p:received("SET_PRESET", { NAME = "away" }) -- names compare without case (TS 130/_80)
+		assert.same({ { "user_target", proxy.c_of_f(64), proxy.c_of_f(80) } }, f.calls)
+		assert.same({ { NAME = "Away" } }, f.named("PRESET_CHANGED")) -- answered once
+		assert.equal("Away", f.store.preset)
+		-- Run again with nothing to change: still answered.
+		f.clear()
+		f.p:received("SET_PRESET", { NAME = "Away" })
+		assert.same({ { NAME = "Away" } }, f.named("PRESET_CHANGED"))
+	end)
+
+	it("reads Celsius fields on a Celsius proxy, and an id when one is sent (K17)", function()
+		local f = fixture({ units = 1 })
+		f.p:received("SET_PRESETS", { XML = '<presets><preset preset_id="7" name="Cosy" preset_fields="&lt;'
+			.. 'preset_fields&gt;' .. field("heat_setpoint_c", "21.5") .. field("cool_setpoint_c", "25")
+			.. field("heat_setpoint_f", "70") .. '&lt;/preset_fields&gt;"/></presets>' })
+		f.clear()
+		f.p:received("SET_PRESET", { PRESET_ID = "7" })
+		assert.same({ { "user_target", 2150, 2500 } }, f.calls)
+		assert.equal("Cosy", f.last_preset())
+	end)
+
+	it("stops showing the preset once a target moves off it, and keeps it while it does not", function()
+		local f = fixture()
+		f.p:received("SET_PRESETS", list(HOME, AWAY))
+		f.p:received("SET_PRESET", { NAME = "Home" })
+		f.clear()
+		f.p.ui.setpoints(proxy.c_of_f(69), proxy.c_of_f(77)) -- the same targets again: nothing sent
+		f.p.ui.setpoints(proxy.c_of_f(69) + 10, proxy.c_of_f(77)) -- 69 °F still shown: still Home
+		assert.same({}, f.named("PRESET_CHANGED"))
+		f.p.ui.setpoints(proxy.c_of_f(70), proxy.c_of_f(77)) -- a change at the wall or in Navigator
+		assert.same({ { NAME = "" } }, f.named("PRESET_CHANGED"))
+		assert.equal("", f.store.preset)
+		f.p.ui.setpoints(proxy.c_of_f(69), proxy.c_of_f(77)) -- back by hand: not Home again
+		assert.equal(1, #f.named("PRESET_CHANGED"))
+	end)
+
+	it("shows no preset when the core refuses its targets", function()
+		local f = fixture()
+		f.p:received("SET_PRESETS", list(HOME))
+		f.clear()
+		f.p:received("SET_PRESETS", list(HOME, AWAY))
+		f.core.refuse = true
+		f.p:received("SET_PRESET", { NAME = "Away" })
+		assert.equal("", f.last_preset())
+	end)
+
+	it("applies nothing for a preset it does not know, or before the list has come", function()
+		local f = fixture()
+		f.p:received("SET_PRESET", { NAME = "Home" })
+		assert.same({}, f.calls)
+		f.p:received("SET_PRESETS", list(HOME))
+		f.p:received("SET_PRESET", { NAME = "Holiday" })
+		f.p:received("SET_PRESETS", list(preset("Empty")))
+		f.p:received("SET_PRESET", { NAME = "Empty" })
+		assert.same({}, f.calls)
+		assert.is_true(f.logged("warn", "Holiday is not in the list"))
+		assert.is_true(f.logged("warn", "Empty has no heat or cool target"))
+	end)
+
+	it("follows the active preset edited, renamed and deleted (K22)", function()
+		local f = fixture()
+		f.p:received("SET_PRESETS", list(HOME, AWAY))
+		f.p:received("SET_PRESET", { NAME = "Home" })
+		f.clear()
+		-- Edited: its new targets apply and it stays shown.
+		f.p:received("SET_PRESETS", list(preset("Home", 70, 76), AWAY))
+		assert.same({ { "user_target", proxy.c_of_f(70), proxy.c_of_f(76) } }, f.calls)
+		assert.same({}, f.named("PRESET_CHANGED")) -- still Home: nothing new to say
+		assert.equal("Home", f.store.preset)
+		-- Another preset edited: nothing applies.
+		f.clear()
+		f.p:received("SET_PRESETS", list(preset("Home", 70, 76), preset("Away", 62, 82)))
+		assert.same({}, f.calls)
+		-- Renamed (previous_name, TS 130/_187).
+		f.p:received("SET_PRESETS", list(preset("House", 70, 76, 'previous_name="Home" '), preset("Away", 62, 82)))
+		assert.equal("House", f.last_preset())
+		assert.equal("House", f.store.preset)
+		-- Deleted: no preset shown, the targets stay.
+		f.clear()
+		f.p:received("SET_PRESETS", list(preset("Away", 62, 82)))
+		assert.same({}, f.calls)
+		assert.equal("", f.last_preset())
+		assert.same({ 2110, 2440 }, { f.core.heat, f.core.cool })
+	end)
+
+	it("keeps the saved preset across a reload until the list and the targets judge it", function()
+		local f = fixture({ saved = "Home", no_targets = true })
+		f.p:refresh()
+		assert.equal("Home", f.last_preset())
+		f.p:received("SET_PRESETS", list(HOME)) -- no targets yet: not judged
+		assert.equal("Home", f.last_preset())
+		assert.same({}, f.calls) -- a list after a reload is no edit
+		f.p.ui.setpoints(proxy.c_of_f(69), proxy.c_of_f(77))
+		assert.equal("Home", f.last_preset())
+		local g = fixture({ saved = "Home" })
+		g.p:received("SET_PRESETS", list(HOME)) -- the targets are 2060/2500 (69/77 °F)
+		assert.equal("Home", g.last_preset())
+		local k = fixture({ saved = "Away" })
+		k.p:received("SET_PRESETS", list(HOME, AWAY))
+		assert.equal("", k.last_preset())
+	end)
+
+	it("creates Home, Away and Sleep once, leaving a preset of that name alone (K10, D32)", function()
+		local f = fixture()
+		f.p:create_presets()
+		assert.same({}, f.device) -- no list yet
+		assert.is_true(f.logged("warn", "has not sent its preset list yet"))
+		f.p:received("SET_PRESETS", list(preset("home", 70, 74)))
+		f.clear()
+		f.p:create_presets()
+		assert.equal(2, #f.device)
+		assert.same({ "PRESET_ADD", { NAME = "Away", PRESET_FIELDS = '<preset_fields>'
+			.. '<field id="heat_setpoint_f" value="64"/><field id="cool_setpoint_f" value="80"/></preset_fields>' } },
+			f.device[1])
+		assert.equal("Sleep", f.device[2][2].NAME)
+		assert.matches('value="66".*value="76"', f.device[2][2].PRESET_FIELDS)
+		assert.is_true(f.logged("info", "home is there already") or f.logged("info", "Home is there already"))
+	end)
+
+	it("skips a starter outside the thermostat's limits", function()
+		local f = fixture()
+		f.p.ui.limits(1000, 1800, 1220, 3220) -- heat up to about 64 °F only
+		f.p:received("SET_PRESETS", list())
+		f.p:create_presets()
+		assert.equal(1, #f.device)
+		assert.equal("Away", f.device[1][2].NAME)
+	end)
+end)
+
+describe("dk.presets", function()
+	local presets = require("dk.presets")
+
+	it("parses names, ids, previous names and fields, and never raises", function()
+		local got = presets.parse('<presets><preset preset_id="1" name="A &amp; B" previous_name=\'Old\' '
+			.. 'preset_fields="&lt;preset_fields&gt;&lt;field id=&quot;x&quot; value=&quot;1&quot;/&gt;'
+			.. '&lt;/preset_fields&gt;"/><preset preset_fields=""/></presets>')
+		assert.same({ { name = "A & B", id = "1", previous = "Old", fields = { x = "1" } } }, got)
+		assert.same({}, presets.parse(nil))
+		assert.same({}, presets.parse("<presets><preset"))
+		assert.same({}, presets.parse("<presets/>"))
+	end)
+
+	it("keeps D32's starters", function()
+		assert.same({ { name = "Home", heat_f = 69, cool_f = 77 }, { name = "Away", heat_f = 64, cool_f = 80 },
+			{ name = "Sleep", heat_f = 66, cool_f = 76 } }, presets.STARTERS)
 	end)
 end)
