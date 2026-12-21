@@ -354,6 +354,59 @@ describe("driver", function()
 			assert.same({ 2, 715, "F10", { last_known = true } }, core.named("sensor_report")[4])
 		end)
 
+		it("fills the slots from Room Sensors, keeps each sensor's slot, and hides what a release need not show (D35)", function()
+			local env, c4 = start("release")
+			for id, t in pairs({ [9071] = "70", [9072] = "66", [9073] = "71" }) do
+				fake.project.devices[id] = { name = "Room " .. id, room_id = 7, c4i = "control4_thermostat_ecobee_sensor.c4z",
+					variables = { [1001] = t, [1002] = "0" }, variable_names = { [1001] = "TEMPERATURE", [1002] = "OCCUPANCY" } }
+			end
+			assert.equal(1, c4.property_attribs["Offset Clamp (cC)"])
+			assert.equal(1, c4.property_attribs["Room Sensor 1"])
+			assert.equal(0, c4.property_attribs["Room Sensors"])
+			-- The picker gives each sensor's proxy; its binding 5001 leads to the sensor driver (#100).
+			fake.project.devices[9081] = { name = "Room 9071", room_id = 7, c4i = "uibutton.c4i", variables = {} }
+			c4.GetBoundProviderDevice = function(_, dev, binding)
+				if dev == 9081 and binding == 5001 then return 9071 end
+				return 0
+			end
+			env.Properties["Room Sensors"] = "9081,9072"
+			fake.as(env, env.OnPropertyChanged, "Room Sensors")
+			assert.equal("9071", env.Properties["Slot 1 Device"])
+			assert.equal("1001", env.Properties["Slot 1 Variable"])
+			assert.equal("Fahrenheit", env.Properties["Slot 1 Scale"])
+			assert.equal("1002", env.Properties["Slot 1 Occupancy Variable"])
+			assert.equal("1", env.Properties["Slot 1 Weight"])
+			assert.equal("9072", env.Properties["Slot 2 Device"])
+			assert.same({ 1, 70, "F" }, core.named("sensor_report")[1])
+			assert.equal(0, c4.property_attribs["Room Sensor 1"]) -- the line of a sensor in use shows
+			assert.equal(1, c4.property_attribs["Room Sensor 3"])
+			-- The first unticked, a third ticked: the second keeps slot 2, the third takes slot 1.
+			env.Properties["Room Sensors"] = "9072,9073"
+			fake.as(env, env.OnPropertyChanged, "Room Sensors")
+			assert.equal("9073", env.Properties["Slot 1 Device"])
+			assert.equal("9072", env.Properties["Slot 2 Device"])
+			assert.equal("9072,9073", c4:PersistGetValue("room_sensors"))
+			-- A sensor not found (its driver not up yet): nothing changes, nothing is persisted.
+			env.Properties["Room Sensors"] = "9072,9099"
+			fake.as(env, env.OnPropertyChanged, "Room Sensors")
+			assert.equal("9073", env.Properties["Slot 1 Device"])
+			assert.equal("9072,9073", c4:PersistGetValue("room_sensors"))
+			-- Advanced Settings Shown shows the tuning.
+			env.Properties["Advanced Settings"] = "Shown"
+			fake.as(env, env.OnPropertyChanged, "Advanced Settings")
+			assert.equal(0, c4.property_attribs["Offset Clamp (cC)"])
+		end)
+
+		it("keeps Count the Thermostat and Thermostat Weight in step (D35)", function()
+			local env = start("release")
+			env.Properties["Count the Thermostat"] = "Yes"
+			fake.as(env, env.OnPropertyChanged, "Count the Thermostat")
+			assert.equal("1", env.Properties["Thermostat Weight"])
+			env.Properties["Thermostat Weight"] = "0"
+			fake.as(env, env.OnPropertyChanged, "Thermostat Weight")
+			assert.equal("No", env.Properties["Count the Thermostat"])
+		end)
+
 		it("does not count a repeat from the hourly re-check as a fresh report (finding 6, SG14), but an ask's (#101)", function()
 			local env, c4 = start("release")
 			fake.project.devices[9062] = { name = "Sensor C", room_id = 7, c4i = "sensor.c4i",

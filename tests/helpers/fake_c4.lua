@@ -1047,6 +1047,20 @@ local function new_c4(env)
 		return value ~= nil and tostring(value) or nil
 	end
 
+	-- [SDK 36_variable, GetDeviceVariables; shape measured on OS 3.4.2, #94]: every variable of a device as
+	-- { [id] = { name = ..., value = ... } }, nil when the device is not found. Names come from
+	-- fake.project.devices[id].variable_names (else the id as text).
+	function c4:GetDeviceVariables(id)
+		record("GetDeviceVariables", id)
+		local rec = fake.project.devices[tonumber(id) or id]
+		if not rec then return nil end
+		local out, names = {}, rec.variable_names or {}
+		for vid, value in pairs(rec.variables or {}) do
+			out[vid] = { name = names[vid] or tostring(vid), value = tostring(value) }
+		end
+		return out
+	end
+
 	function c4:UnregisterVariableListener(id, var)
 		record("UnregisterVariableListener", id, var)
 		c4.listeners[tostring(id) .. ":" .. tostring(var)] = nil

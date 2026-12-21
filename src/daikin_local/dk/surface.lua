@@ -12,6 +12,7 @@
 local surface = {}
 
 surface.PROXY_BINDING = 5001        -- thermostatV2, class THERMOSTAT (design 6.1, K1)
+surface.ROOM_BINDING = 7000         -- Room Selection on the proxy: rooms pick this thermostat (#112)
 surface.MDNS_BINDING = 6001         -- the dynamic network binding to the mDNS group (dk/mdns.lua; not in driver.xml)
 surface.SLOT_COUNT = 8
 surface.FIRST_SLOT_BINDING = 101    -- Slot N Temperature is 100 + N (K38; control bindings are 1 to 999, XML
@@ -77,8 +78,9 @@ surface.SLOT_COMMANDS = { ["Include Sensor"] = true, ["Exclude Sensor"] = true, 
 -- write of the targets, then its own stop.
 
 -- The fields of one sensor slot: "Slot N <field>" (K47). Device, Variable, Scale and Occupancy Variable are this
--- side's (the source); Weight ("Not Used" or 0 to 10) and Status are the core's.
-surface.SLOT_FIELDS = { "Device", "Variable", "Scale", "Occupancy Variable", "Weight", "Status" }
+-- side's (the source); Weight ("Not Used" or 0 to 10) is the core's. The slot's read-only line is "Room Sensor N"
+-- (D35, #100), shown in a release while the slot is in use (dk/setup.lua).
+surface.SLOT_FIELDS = { "Device", "Variable", "Scale", "Occupancy Variable", "Weight" }
 
 -- The status property the driver itself writes (the core writes "Status" and every other read-only one).
 surface.DRIVER_STATUS = "Driver Status"

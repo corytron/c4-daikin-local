@@ -201,6 +201,7 @@ Ev: in updates, events, commands and variables must not be removed or renumbered
 | C11 | A `VARIABLE_SELECTOR` property in Composer Pro 3.4.2 and the value it gives Lua | K40 |
 | C12 | `C4:GetDevices` by file name lists a sibling instance and its variable | K16 |
 | C13 | Home Connect and Homebridge: what they read and write | K6, K37 |
+| C14 | A `DEVICE_SELECTOR` limited to a `.c4z` name. **Measured on Composer Pro 3.4.2 / OS 3.4.3 (#100): `<item>control4_thermostat_ecobee_sensor.c4z</item>` works; the picker shows the project tree (location > building > floor > room) with a tick box per sensor. Lua gets the ids of the sensors' proxies (`uibutton.c4i`), comma separated, not the driver that holds `TEMPERATURE`; `C4:GetBoundProviderDevice(proxy, 5001)` answers that driver's id (also `C4:GetProxyDevicesById(driver)` the other way). Still open: whether `SetPropertyAttribs` hides a LABEL row.** | K5, D35 |
 
 ### 3. Corrections to design §6 (for the coordinator)
 

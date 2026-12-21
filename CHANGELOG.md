@@ -31,6 +31,8 @@ is no release yet.
 - Sensor weights per preset: each preset in the Control4 app's preset editor has a weight, 0 to 10, for the thermostat and for each room sensor in use; a weight left unticked keeps the Composer weight. After the upgrade the preset already shown as active counts (#105). The preset last applied decides which sensors count and how much; 0 leaves one out. A new Thermostat Weight property puts the thermostat's own reading in the average like a room sensor; it starts at 0, out, as before (#98).
 - A room sensor in a steady room no longer drops out of the average after 30 minutes: the driver reads the sensor again every 15 minutes, and a sensor that still answers counts as fresh even when its temperature has not changed (#101).
 - The thermostat's Extras page in the Control4 app shows a read-only Rooms list: the average first, then each room sensor and the thermostat's own reading, with a short reason beside any that the average leaves out (#108).
+- A much shorter Composer page: pick the ecobee room sensors by room and name (Room Sensors), say whether the thermostat's own reading counts (Count the Thermostat), how occupied rooms count, and the default hold. Each room sensor in use gets a read-only line with its reading. The tuning settings keep working behind Advanced Settings, and Status says in one line what the house is running on (#100).
+- The thermostat can now be a room's thermostat in Composer (a room's Temperature and Temperature Control connections; #112).
 - Editing the preset that is selected applies its new heat and cool targets at once, also while a hold is on; before, a hold (which picking a preset in the app always sets) kept the old targets (#110).
 
 ### Known limits

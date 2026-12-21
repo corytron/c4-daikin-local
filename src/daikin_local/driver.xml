@@ -31,7 +31,162 @@
 				<readonly>true</readonly>
 				<default></default>
 			</property>
-			<!-- Debug Mode and the status rows come first: a page of 109 rows does not scroll to its end on a small screen (#67). -->
+			<property>
+				<name>Status</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+			</property>
+			<!-- What a release shows (design D35, #100; dk/setup.lua): the rest shows with Advanced Settings Shown. -->
+			<property>
+				<name>Thermostat</name>
+				<type>LABEL</type>
+				<default>Thermostat</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Found Thermostats</name>
+				<type>DYNAMIC_LIST</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Thermostats heard on the network (mDNS); a pick pins one by its MAC (DF1, DF2)</tooltip>
+			</property>
+			<property>
+				<name>Address</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>false</readonly>
+				<tooltip>Empty: follow the picked thermostat. Typed: always used, never followed (DF6)</tooltip>
+			</property>
+			<property>
+				<name>Rooms</name>
+				<type>LABEL</type>
+				<default>Rooms</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Room Sensors</name>
+				<type>DEVICE_SELECTOR</type>
+				<items>
+					<item>control4_thermostat_ecobee_sensor.c4z</item>
+				</items>
+				<multiselect>true</multiselect>
+				<default></default>
+				<tooltip>The ecobee room sensors whose readings count, by room and name (design D35, #100)</tooltip>
+			</property>
+			<property>
+				<name>Count the Thermostat</name>
+				<type>LIST</type>
+				<items>
+					<item>No</item>
+					<item>Yes</item>
+				</items>
+				<default>No</default>
+				<readonly>false</readonly>
+				<tooltip>Yes: the thermostat's own reading counts as one more room in the average (Thermostat Weight 1)</tooltip>
+			</property>
+			<property>
+				<name>Occupied Rooms</name>
+				<type>LIST</type>
+				<items>
+					<item>Count the same</item>
+					<item>Count more</item>
+					<item>Only occupied rooms</item>
+				</items>
+				<default>Count the same</default>
+				<readonly>false</readonly>
+				<tooltip>How a room sensor that sees people counts: the same, three times as much, or only those rooms while any is occupied</tooltip>
+			</property>
+			<property>
+				<name>Room Sensor 1</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+				<tooltip>The room sensor's reading and how it counts (read only; shown while in use)</tooltip>
+			</property>
+			<property>
+				<name>Room Sensor 2</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+				<tooltip>The room sensor's reading and how it counts (read only; shown while in use)</tooltip>
+			</property>
+			<property>
+				<name>Room Sensor 3</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+				<tooltip>The room sensor's reading and how it counts (read only; shown while in use)</tooltip>
+			</property>
+			<property>
+				<name>Room Sensor 4</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+				<tooltip>The room sensor's reading and how it counts (read only; shown while in use)</tooltip>
+			</property>
+			<property>
+				<name>Room Sensor 5</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+				<tooltip>The room sensor's reading and how it counts (read only; shown while in use)</tooltip>
+			</property>
+			<property>
+				<name>Room Sensor 6</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+				<tooltip>The room sensor's reading and how it counts (read only; shown while in use)</tooltip>
+			</property>
+			<property>
+				<name>Room Sensor 7</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+				<tooltip>The room sensor's reading and how it counts (read only; shown while in use)</tooltip>
+			</property>
+			<property>
+				<name>Room Sensor 8</name>
+				<type>STRING</type>
+				<default></default>
+				<readonly>true</readonly>
+				<tooltip>The room sensor's reading and how it counts (read only; shown while in use)</tooltip>
+			</property>
+			<property>
+				<name>Comfort</name>
+				<type>LABEL</type>
+				<default>Comfort</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Default Hold</name>
+				<type>LIST</type>
+				<items>
+					<item>Until Next</item>
+					<item>Permanent</item>
+				</items>
+				<default>Until Next</default>
+				<readonly>false</readonly>
+				<tooltip>The hold a change by hand sets when no hold is on: until the next scheduled event, or until you take it off (design 6.2, D31)</tooltip>
+			</property>
+			<property>
+				<name>Advanced</name>
+				<type>LABEL</type>
+				<default>Advanced</default>
+				<readonly>false</readonly>
+			</property>
+			<property>
+				<name>Advanced Settings</name>
+				<type>LIST</type>
+				<items>
+					<item>Hidden</item>
+					<item>Shown</item>
+				</items>
+				<default>Hidden</default>
+				<readonly>false</readonly>
+				<tooltip>Shown: the tuning settings and the readings behind them. Their values count either way</tooltip>
+			</property>
 			<property>
 				<name>Debug Mode</name>
 				<type>LIST</type>
@@ -59,12 +214,6 @@
 			</property>
 			<property>
 				<name>Driver Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
-				<name>Status</name>
 				<type>STRING</type>
 				<default></default>
 				<readonly>true</readonly>
@@ -143,20 +292,6 @@
 				<readonly>false</readonly>
 			</property>
 			<property>
-				<name>Found Thermostats</name>
-				<type>DYNAMIC_LIST</type>
-				<default></default>
-				<readonly>false</readonly>
-				<tooltip>Thermostats heard on the network (mDNS); a pick pins one by its MAC (DF1, DF2)</tooltip>
-			</property>
-			<property>
-				<name>Address</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>false</readonly>
-				<tooltip>Empty: follow the picked thermostat. Typed: always used, never followed (DF6)</tooltip>
-			</property>
-			<property>
 				<name>Port</name>
 				<type>STRING</type>
 				<default></default>
@@ -193,17 +328,6 @@
 				</items>
 				<default>On</default>
 				<readonly>false</readonly>
-			</property>
-			<property>
-				<name>Default Hold</name>
-				<type>LIST</type>
-				<items>
-					<item>Until Next</item>
-					<item>Permanent</item>
-				</items>
-				<default>Until Next</default>
-				<readonly>false</readonly>
-				<tooltip>The hold a change by hand sets when no hold is on: until the next scheduled event, or until you take it off (design 6.2, D31)</tooltip>
 			</property>
 			<property>
 				<name>Show Thermostat Reading</name>
@@ -422,18 +546,6 @@
 				<readonly>false</readonly>
 			</property>
 			<property>
-				<name>Occupancy Rule</name>
-				<type>LIST</type>
-				<items>
-					<item>None</item>
-					<item>Triple</item>
-					<item>Only</item>
-				</items>
-				<default>None</default>
-				<readonly>false</readonly>
-				<tooltip>Until presets carry it (design 6.2, G4): one rule for all</tooltip>
-			</property>
-			<property>
 				<name>Thermostat Weight</name>
 				<type>LIST</type>
 				<items>
@@ -515,12 +627,6 @@
 				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
 			</property>
 			<property>
-				<name>Slot 1 Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
 				<name>Sensor Slot 2</name>
 				<type>LABEL</type>
 				<default>Sensor Slot 2</default>
@@ -579,12 +685,6 @@
 				<default></default>
 				<readonly>false</readonly>
 				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
-			</property>
-			<property>
-				<name>Slot 2 Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
 			</property>
 			<property>
 				<name>Sensor Slot 3</name>
@@ -647,12 +747,6 @@
 				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
 			</property>
 			<property>
-				<name>Slot 3 Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
 				<name>Sensor Slot 4</name>
 				<type>LABEL</type>
 				<default>Sensor Slot 4</default>
@@ -711,12 +805,6 @@
 				<default></default>
 				<readonly>false</readonly>
 				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
-			</property>
-			<property>
-				<name>Slot 4 Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
 			</property>
 			<property>
 				<name>Sensor Slot 5</name>
@@ -779,12 +867,6 @@
 				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
 			</property>
 			<property>
-				<name>Slot 5 Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
 				<name>Sensor Slot 6</name>
 				<type>LABEL</type>
 				<default>Sensor Slot 6</default>
@@ -843,12 +925,6 @@
 				<default></default>
 				<readonly>false</readonly>
 				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
-			</property>
-			<property>
-				<name>Slot 6 Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
 			</property>
 			<property>
 				<name>Sensor Slot 7</name>
@@ -911,12 +987,6 @@
 				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
 			</property>
 			<property>
-				<name>Slot 7 Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
-			</property>
-			<property>
 				<name>Sensor Slot 8</name>
 				<type>LABEL</type>
 				<default>Sensor Slot 8</default>
@@ -975,12 +1045,6 @@
 				<default></default>
 				<readonly>false</readonly>
 				<tooltip>Variable id of occupancy on the same device (optional)</tooltip>
-			</property>
-			<property>
-				<name>Slot 8 Status</name>
-				<type>STRING</type>
-				<default></default>
-				<readonly>true</readonly>
 			</property>
 			<!-- The targets mirrored read-only, saved with the project and read back at start (design 4.7 E6). -->
 			<property>
@@ -1409,6 +1473,26 @@
 	<!-- 5001 the proxy; 101 to 108 the slots' temperature inputs, consumers of TEMPERATURE_VALUE (K38; the guide's
 	     110_thermostat_connection_classes/_2). Ids fixed forever (K48). -->
 	<connections>
+		<!-- The room connection (#112): a room's Temperature and Temperature Control pick this thermostat. On the proxy's
+		     binding, as the XML guide's room example (15_common_xml/_34-connections.md). -->
+		<connection proxybindingid="5001">
+			<id>7000</id>
+			<facing>6</facing>
+			<connectionname>Room Selection</connectionname>
+			<type>7</type>
+			<consumer>False</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TEMPERATURE</classname>
+				</class>
+				<class>
+					<classname>TEMPERATURE_CONTROL</classname>
+				</class>
+			</classes>
+		</connection>
 		<connection>
 			<id>5001</id>
 			<facing>6</facing>

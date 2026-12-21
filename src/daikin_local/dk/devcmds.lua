@@ -206,6 +206,20 @@ function M.preset_delete(params)
 	to_proxy("PRESET_DELETE", { NAME = tostring(params.NAME or "Test") }, params.VIA)
 end
 
+-- Dev Find Driver: devices whose driver file name contains DRIVER (reads only).
+function M.find_driver(params)
+	local want = tostring(params and params.DRIVER or ""):lower()
+	local ok, devices = pcall(C4.GetDevices, C4, {})
+	if not ok or type(devices) ~= "table" then say("GetDevices failed: %s", tostring(devices)) return end
+	for id, info in pairs(devices) do
+		local file = type(info) == "table" and tostring(info.driverFileName or "") or ""
+		if file:lower():find(want, 1, true) then
+			say("driver match: device %s \"%s\" driver %s room \"%s\"", tostring(id), tostring(info.deviceName), file,
+				tostring(info.roomName))
+		end
+	end
+end
+
 -- Dev Find Device (#94): a device's id and its variables, for setting up a sensor slot by variable watch (design 5,
 -- SG3, SG15). Reads only. Calls: C4:GetDevices (API 22_miscellaneous/_9), C4:GetDeviceVariables (_12).
 --   tools/devctl.py run "Dev Find Device" NAME="part of the device's name"
@@ -245,12 +259,62 @@ function M.find_device(params)
 	say("Dev Find Device %q: %d device(s)", want, found)
 end
 
+-- Dev Property Attribs (#100): hide (HIDE=1) or show (HIDE=0) a property in Composer, and print a property's value.
+-- Calls: C4:SetPropertyAttribs (API 24_properties/_4), never in OnDriverInit.
+function M.property_attribs(params)
+	params = params or {}
+	local name = tostring(params.NAME or "")
+	if params.HIDE ~= nil then
+		local ok, err = pcall(C4.SetPropertyAttribs, C4, name, tonumber(params.HIDE) or 0)
+		say("SetPropertyAttribs(%q, %s): %s", name, tostring(params.HIDE), ok and "ok" or tostring(err))
+	end
+	say("property %q = %q", name, tostring(Properties and Properties[name]))
+end
+
+-- Dev Proxy Map (#100): how a proxy device id leads to its protocol device. Reads only.
+--   tools/devctl.py run "Dev Proxy Map" ID=<proxy id>
+function M.proxy_map(params)
+	local id = tonumber(params and params.ID)
+	if not id then say("Dev Proxy Map: give ID") return end
+	local function show(what, fn)
+		local ok, r = pcall(fn)
+		if type(r) == "table" then
+			local parts = {}
+			for k, v in pairs(r) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+			r = "{" .. table.concat(parts, ",") .. "}"
+		end
+		say("%s -> %s %s", what, ok and "ok" or "raised", tostring(r))
+	end
+	for _, b in ipairs({ 5001, 1 }) do
+		show("GetBoundProviderDevice(" .. id .. "," .. b .. ")", function() return C4:GetBoundProviderDevice(id, b) end)
+		show("GetBoundConsumerDevices(" .. id .. "," .. b .. ")", function() return C4:GetBoundConsumerDevices(id, b) end)
+		show("GetBoundConsumerDevices(" .. (id - 1) .. "," .. b .. ")",
+			function() return C4:GetBoundConsumerDevices(id - 1, b) end)
+	end
+	local ok, devices = pcall(C4.GetDevices, C4, {})
+	if ok and type(devices) == "table" then
+		for _, d in ipairs({ id, id - 1 }) do
+			local info = devices[d] or devices[tostring(d)]
+			if type(info) == "table" then
+				local parts = {}
+				for k, v in pairs(info) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+				table.sort(parts)
+				say("GetDevices[%d]: %s", d, table.concat(parts, " "))
+			end
+		end
+	end
+	show("GetProxyDevicesById(" .. (id - 1) .. ")", function() return C4:GetProxyDevicesById(id - 1) end)
+end
+
 M.commands = {
 	Dev_Probe_Mdns = M.probe,
 	Dev_Presets = M.presets,
 	Dev_Preset_Add = M.preset_add,
 	Dev_Preset_Delete = M.preset_delete,
 	Dev_Find_Device = M.find_device,
+	Dev_Find_Driver = M.find_driver,
+	Dev_Property_Attribs = M.property_attribs,
+	Dev_Proxy_Map = M.proxy_map,
 }
 
 return M

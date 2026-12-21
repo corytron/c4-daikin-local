@@ -103,6 +103,19 @@ describe("driver.xml against the surface manifest (K48)", function()
 		assert.is_true(names[surface.DRIVER_STATUS])
 	end)
 
+	it("declares the room connection on the proxy binding (#112)", function()
+		local found
+		for c in block("connections"):gmatch("<connection[^>]*>.-</connection>") do
+			if c:match("<id>(%d+)</id>") == tostring(surface.ROOM_BINDING) then found = c end
+		end
+		assert.is_not_nil(found)
+		assert.matches('proxybindingid="5001"', found)
+		assert.equal("7", found:match("<type>(.-)</type>"))
+		assert.equal("False", found:match("<consumer>(.-)</consumer>"))
+		assert.matches("<classname>TEMPERATURE</classname>", found)
+		assert.matches("<classname>TEMPERATURE_CONTROL</classname>", found)
+	end)
+
 	it("declares the static lists the translation sends from", function()
 		local caps = block("capabilities")
 		assert.equal(proxy.HVAC_STATES, caps:match("<hvac_states>(.-)</hvac_states>"))
