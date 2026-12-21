@@ -188,7 +188,9 @@ function S:load(props)
 end
 
 -- A watched variable's value. `reread` (the core's ask read it again) and Director's answer to a watch set again on
--- the same source are repeats: the event carries last_known = true (SG14).
+-- the same source are repeats: the event carries last_known = true (SG14). A re-read the ask asked for also carries
+-- alive = true: the variable still reads, and that is all a watched source can show (#101: the ecobee remote sensor
+-- writes its variable only on a change, and has no temperature output binding or liveness variable).
 function S:watched(dev, var, text, reread)
 	dev, var = tonumber(dev), tonumber(var)
 	for n = 1, slots.COUNT do
@@ -199,7 +201,7 @@ function S:watched(dev, var, text, reread)
 			w.echo[var] = nil
 			if var == positive_int(c.variable) then
 				return { slot = n, kind = "value", value = reading(text), scale = self:scale(n),
-					last_known = (reread or echo) and true or nil }
+					last_known = (reread or echo) and true or nil, alive = reread and true or nil }
 			elseif var == positive_int(c.occupancy) then
 				local o = OCCUPIED[trim(text):lower()]
 				if o ~= nil then return { slot = n, kind = "occupancy", value = o } end
@@ -286,11 +288,11 @@ function S:is_bound(n)
 end
 
 -- A value event as it should reach the core, or nil. A repeat (last_known) whose value is the one last reported
--- for the slot is dropped: the core ignores the info argument today, so a frozen source must not look fresh (SG14:
--- it goes stale by age instead).
+-- for the slot is dropped, except the ask's re-read (alive): a watched variable that still answers is fresh, and a
+-- source frozen behind it is SG7's to find (#101). The hourly re-watch's answer stays dropped (SG14).
 function S:gate(e)
 	if not e or e.kind ~= "value" then return e end
-	if e.last_known and self.reported[e.slot] == e.value then return nil end
+	if e.last_known and not e.alive and self.reported[e.slot] == e.value then return nil end
 	self.reported[e.slot] = e.value
 	return e
 end

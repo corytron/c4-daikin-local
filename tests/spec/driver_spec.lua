@@ -346,14 +346,15 @@ describe("driver", function()
 			fake.as(env, core.env.ask_sensor, 2)
 			assert.equal(2, #core.named("sensor_report"))
 			fake.as(env, c4.advance, 20)
-			-- A re-read reaches the core marked as one (the reserved fourth argument), and only when the value moved.
+			-- A re-read reaches the core marked as one (the reserved fourth argument), the same value too: the
+			-- variable still answers (#101).
 			assert.same({ 2, 715, "F10", { last_known = true } }, core.named("sensor_report")[3])
 			fake.as(env, core.env.ask_sensor, 2)
 			fake.as(env, c4.advance, 20)
-			assert.equal(3, #core.named("sensor_report"))
+			assert.same({ 2, 715, "F10", { last_known = true } }, core.named("sensor_report")[4])
 		end)
 
-		it("does not count a repeat from the hourly re-check or an ask as a fresh report (finding 6, SG14)", function()
+		it("does not count a repeat from the hourly re-check as a fresh report (finding 6, SG14), but an ask's (#101)", function()
 			local env, c4 = start("release")
 			fake.project.devices[9062] = { name = "Sensor C", room_id = 7, c4i = "sensor.c4i",
 				variables = { [1001] = "21.5" } }
@@ -362,18 +363,20 @@ describe("driver", function()
 				fake.as(env, env.OnPropertyChanged, "Slot 3 " .. kv[1])
 			end
 			assert.same({ { 3, 21.5, "C" } }, core.named("sensor_report"))
-			-- Frozen source: the hourly re-register answers at once with the same value; nothing reaches the core.
+			-- The hourly re-register answers at once with the same value; nothing reaches the core.
 			fake.as(env, c4.advance, 3600000)
+			assert.equal(1, #core.named("sensor_report"))
+			-- The core's ask reads the same value: the variable still answers, a fresh report (#101).
 			fake.as(env, core.env.ask_sensor, 3)
 			fake.as(env, c4.advance, 20)
-			assert.equal(1, #core.named("sensor_report"))
+			assert.same({ 3, 21.5, "C", { last_known = true } }, core.named("sensor_report")[2])
 			-- A real change is a fresh report, without the info argument.
 			fake.as(env, fake.set_variable, 9062, 1001, "21.7")
-			assert.same({ 3, 21.7, "C" }, core.named("sensor_report")[2])
+			assert.same({ 3, 21.7, "C" }, core.named("sensor_report")[3])
 			-- A moved value found by the hourly re-check goes on, marked last_known.
 			fake.project.devices[9062].variables[1001] = "21.9"
 			fake.as(env, c4.advance, 3600000)
-			assert.same({ 3, 21.9, "C", { last_known = true } }, core.named("sensor_report")[3])
+			assert.same({ 3, 21.9, "C", { last_known = true } }, core.named("sensor_report")[4])
 		end)
 
 		it("reads the source again when the weight or scale is set after the source (#96)", function()
