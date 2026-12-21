@@ -482,13 +482,15 @@ function P:take_presets(params)
 		else
 			if now.name ~= name then self:set_active(now.name) end -- renamed by case only
 			local h, c = self:targets(now)
-			if old and old[key] and not same_targets(old[key], now) and (h ~= nil or c ~= nil) then
+			self:load_hold()
+			if self.hold == "Off" and old and old[key] and not same_targets(old[key], now) and (h ~= nil or c ~= nil) then
 				self:say("info", "preset %s was edited: heat %s, cool %s applied", now.name, deg(self, h), deg(self, c))
 				self:own("user_target", h, c)
 			end
 		end
 	end
 	self:send_preset()
+	self:run_waiting()
 end
 
 -- The Composer action (design 6.2 "Offered once", K10, D32): Home, Away and Sleep added to the driver's own proxy,

@@ -659,6 +659,7 @@ describe("presets (design 6.2, #88)", function()
 		local f = fixture()
 		f.p:received("SET_PRESETS", list(HOME, AWAY))
 		f.p:received("SET_PRESET", { NAME = "Home" })
+		f.p:received("SET_MODE_HOLD", { MODE = "Off" }) -- run by hand, it set a hold; with none, edits apply
 		f.clear()
 		-- Edited: its new targets apply and it stays shown.
 		f.p:received("SET_PRESETS", list(preset("Home", 70, 76), AWAY))
@@ -866,6 +867,40 @@ describe("presets (design 6.2, #88)", function()
 		assert.equal("Off", f.p.hold)
 	end)
 
+	it("waits for the lists after a reload, so a replay before them changes nothing (review, #90)", function()
+		local f = fixture({ occurrence = "home|2026-12-21 07:00", hold = "Until Next" })
+		f.p:received("SET_EVENT", { PRESET = "Home" }) -- before SET_PRESETS and SET_EVENTS
+		assert.same({}, f.calls)
+		f.p:received("SET_PRESETS", list(HOME, AWAY, SLEEP))
+		f.p:received("SET_EVENTS", WEEKDAYS)
+		assert.same({}, f.calls) -- judged now: the same occurrence
+		assert.equal("Until Next", f.p.hold)
+		-- The saved list serves when SET_EVENTS has not come yet.
+		local g = fixture({ occurrence = "home|2026-12-21 07:00", hold = "Until Next" })
+		g.store.events = WEEKDAYS.XML
+		g.p:received("SET_PRESETS", list(HOME, AWAY, SLEEP))
+		g.p:received("SET_EVENT", { PRESET = "Home" })
+		assert.same({}, g.calls)
+		-- A real event before the lists is applied once they come.
+		local k = fixture({ occurrence = "sleep|2026-12-20 22:00" })
+		k.p:received("SET_EVENT", { PRESET = "Home" })
+		k.p:received("SET_EVENTS", WEEKDAYS)
+		k.p:received("SET_PRESETS", list(HOME, AWAY, SLEEP))
+		assert.same({ { "user_target", proxy.c_of_f(69), proxy.c_of_f(77), clears = true } }, k.calls)
+	end)
+
+	it("answers PRESET_CHANGED under Permanent, and applies no edit of the active preset under a hold", function()
+		local f = scheduled()
+		f.p:received("SET_EVENT", { PRESET = "Home" })
+		f.p:received("SET_MODE_HOLD", { MODE = "Permanent" })
+		f.clear()
+		f.clock.t = f.clock.t + 2 * 3600
+		f.p:received("SET_EVENT", { PRESET = "Away" })
+		assert.same({ { NAME = "Home" } }, f.named("PRESET_CHANGED"))
+		f.p:received("SET_PRESETS", list(preset("Home", 70, 76), AWAY, SLEEP))
+		assert.same({}, f.calls)
+	end)
+
 	it("ignores an event for a preset it does not know, but records the occurrence", function()
 		local f = scheduled()
 		f.p:received("SET_EVENT", { PRESET = "Holiday" })
@@ -912,5 +947,16 @@ describe("dk.presets events (#90)", function()
 		assert.same({ "home|2026-12-21 07:00", "Home" }, { key, name })
 		assert.is_nil(presets.in_force({}, sun))
 		assert.is_nil(presets.in_force(ev, sun, "Away"))
+	end)
+
+	it("dates an occurrence by calendar days, whatever the clock's zone does", function()
+		local ev = { { preset = "Home", weekday = 0, hour = 0, minute = 30 } }
+		local sun = os.time({ year = 2027, month = 3, day = 14, hour = 10, min = 0, sec = 0 })
+		assert.equal("home|2027-03-14 00:30", (presets.in_force(ev, sun)))
+		local function at(day, hour, min) return os.time({ year = 2027, month = 3, day = day, hour = hour, min = min }) end
+		assert.equal("home|2027-03-14 00:30", (presets.in_force(ev, at(14, 1, 0))))
+		assert.equal("home|2027-03-14 00:30", (presets.in_force(ev, at(14, 23, 0))))
+		assert.equal("home|2027-03-07 00:30", (presets.in_force(ev, at(14, 0, 0))))
+		assert.equal("home|2027-03-14 00:30", (presets.in_force(ev, at(15, 0, 0))))
 	end)
 end)

@@ -4,7 +4,8 @@
 --
 -- Methods mixed into dk/proxy.lua's object (schedule.methods(P)), as dk/app_start.lua's are into the core. No C4
 -- call: the clock comes in as opts.time (epoch seconds, local time read with os.date), the default hold as
--- opts.default_hold (the property's text), persistence through the proxy's store (keys "hold", "occurrence").
+-- opts.default_hold (the property's text), persistence through the proxy's store (keys "hold", "occurrence",
+-- "events": the last SET_EVENTS XML, so a replay that comes before the list after a reload is still known).
 -- Names from Snap One's thermostat proxy guide ("TS", as in dk/proxy.lua): ALLOWED_HOLD_MODES_CHANGED TS 120/_20,
 -- HOLD_MODE_CHANGED TS 120/_150, SET_MODE_HOLD TS 130/_182, SET_EVENTS TS 130/_176, SET_EVENT TS 130/_173.
 --
@@ -55,6 +56,8 @@ function schedule.methods(P)
 		self.hold_loaded = true
 		self.hold = schedule.mode_of(self:stored("hold")) or "Off"
 		self.last_occ = self:stored("occurrence")
+		local xml = self:stored("events")
+		if self.events == nil and xml then self.events = presets.parse_events(xml) end
 	end
 
 	function P:now()
@@ -116,8 +119,10 @@ function schedule.methods(P)
 	end
 
 	function P:take_events(params)
+		self:load_hold()
 		local xml = tostring(params.XML or "")
 		self.events = presets.parse_events(xml)
+		self:keep("events", xml)
 		local parts = {}
 		for i, e in ipairs(self.events) do
 			if i > 20 then break end
@@ -127,6 +132,17 @@ function schedule.methods(P)
 		self:say("info", "schedule from Control4: %d event(s) [%s]; local time %s", #self.events,
 			table.concat(parts, ", "), os.date("%a %H:%M", self:now()))
 		self:say("debug", "SET_EVENTS XML (%d bytes): %s", #xml, xml:sub(1, 600))
+		self:run_waiting()
+	end
+
+	-- An event that came before the preset list or the event list waits for both (reviewed, #90): judged without
+	-- them, a replay would look new and be applied, or a real event would be used up unapplied.
+	function P:run_waiting()
+		local name = self.waiting_event
+		if name and self.by_name and self.events then
+			self.waiting_event = nil
+			self:run_event({ PRESET = name })
+		end
 	end
 
 	-- A preset's targets as the schedule sets them: the override cleared, the preset named.
@@ -151,6 +167,11 @@ function schedule.methods(P)
 	function P:run_event(params)
 		self:load_hold()
 		local name = tostring(params.PRESET or params.NAME or "")
+		if not (self.by_name and self.events) then
+			self:say("info", "event %s waits for Control4's preset and event lists", name)
+			self.waiting_event = name
+			return
+		end
 		local occ = presets.in_force(self.events, self:now(), name)
 		if occ == nil then -- no list or no event of that preset: the day stands for the occurrence
 			occ = string.format("%s|%s", name:lower(), os.date("%Y-%m-%d", self:now()))
@@ -166,10 +187,14 @@ function schedule.methods(P)
 		local p = self:find({ NAME = name })
 		if not p then
 			self:say("warn", "event for preset %s, which is not in the list Control4 sent; nothing applied", name)
+			self.sent.preset = nil
+			self:send_preset()
 			return
 		end
 		if self.hold == "Permanent" then
 			self:say("info", "event %s (%s) recorded; not applied under a permanent hold", p.name, occ)
+			self.sent.preset = nil
+			self:send_preset()
 			return
 		end
 		if self.hold == "Until Next" then self:set_hold("Off", "the next event ends Until Next") end

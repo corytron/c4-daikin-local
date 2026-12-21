@@ -125,7 +125,10 @@ function presets.in_force(events, t, preset)
 		end
 	end
 	if not best then return nil end
-	local day = os.date("*t", at - now.sec - back * 60)
+	-- The event's date from calendar fields, not from minutes back: a day across a DST change has 23 or 25 hours.
+	local days = (now.wday - 1 - best.weekday) % 7
+	if days == 0 and back >= 1440 then days = 7 end
+	local day = os.date("*t", os.time({ year = now.year, month = now.month, day = now.day - days, hour = 12 }))
 	return string.format("%s|%04d-%02d-%02d %02d:%02d", best.preset:lower(), day.year, day.month, day.day, best.hour,
 		best.minute), best.preset
 end
