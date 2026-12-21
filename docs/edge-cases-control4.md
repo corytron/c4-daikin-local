@@ -189,7 +189,7 @@ Ev: in updates, events, commands and variables must not be removed or renumbered
 | Id | Check | Settles |
 |---|---|---|
 | C1 | A file declaring `thermostatV2` on 5001 (`THERMOSTAT`) gives a thermostat device and Navigator screen | K1 |
-| C2 | `CAN_PRESET` and `CAN_PRESET_SCHEDULE` sent at run time bring preset screens without a reboot | K8, K19 |
+| C2 | `CAN_PRESET` and `CAN_PRESET_SCHEDULE` sent at run time bring preset screens without a reboot. **Settled on OS 3.4.2 (#83): yes**; the phone app showed the Presets list and a Schedule tab with no reboot | K8, K19 |
 | C3 | What the proxy shows after a Director restart before the driver re-sends; is `QUERY_SETTINGS` sent | K9 |
 | C4 | A `C4:url` started in `OnDriverRemovedFromProject` completes | K12 |
 | C5 | `SET_EVENT` re-sent on `CONNECTION` true and at Director start, on 3.4.3 | K20 |
