@@ -30,6 +30,7 @@ is no release yet.
 - Room sensors set up by Device and Variable now work: after every restart the driver took all eight sensor inputs as bound, because Control4 answers 0 for an input with nothing bound, so it ignored the Device and Variable and every slot showed "no reading". A slot also reads its sensor as soon as its weight or scale is set (#96).
 - Sensor weights per preset: each preset in the Control4 app's preset editor has a weight, 0 to 10, for the thermostat and for each room sensor in use; a weight left unticked keeps the Composer weight. After the upgrade the preset already shown as active counts (#105). The preset last applied decides which sensors count and how much; 0 leaves one out. A new Thermostat Weight property puts the thermostat's own reading in the average like a room sensor; it starts at 0, out, as before (#98).
 - A room sensor in a steady room no longer drops out of the average after 30 minutes: the driver reads the sensor again every 15 minutes, and a sensor that still answers counts as fresh even when its temperature has not changed (#101).
+- Editing the preset that is selected applies its new heat and cool targets at once, also while a hold is on; before, a hold (which picking a preset in the app always sets) kept the old targets (#110).
 
 ### Known limits
 
