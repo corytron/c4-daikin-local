@@ -295,6 +295,12 @@ function S:gate(e)
 	return e
 end
 
+-- Forgets the value last reported for slot n, so the next read of its source reaches the core even when it is the
+-- same (#96: a value that arrived while the slot was not used was dropped by the core but kept here).
+function S:forget(n)
+	self.reported[n] = nil
+end
+
 -- Every watch set again (late init, hourly: SG15, K13).
 function S:rewatch()
 	local out = {}

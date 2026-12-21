@@ -376,6 +376,26 @@ describe("driver", function()
 			assert.same({ 3, 21.9, "C", { last_known = true } }, core.named("sensor_report")[3])
 		end)
 
+		it("reads the source again when the weight or scale is set after the source (#96)", function()
+			local env, c4 = start("release")
+			fake.project.devices[9065] = { name = "Sensor F", room_id = 7, c4i = "sensor.c4i",
+				variables = { [1001] = "69" } }
+			for _, kv in ipairs({ { "Device", "9065" }, { "Variable", "1001" } }) do
+				env.Properties["Slot 5 " .. kv[1]] = kv[2]
+				fake.as(env, env.OnPropertyChanged, "Slot 5 " .. kv[1])
+			end
+			-- Director's answer to the new watch came while the slot was not used yet (the core drops it).
+			assert.same({ { 5, 69, "C" } }, core.named("sensor_report"))
+			for _, kv in ipairs({ { "Scale", "Fahrenheit" }, { "Weight", "1" } }) do
+				env.Properties["Slot 5 " .. kv[1]] = kv[2]
+				fake.as(env, env.OnPropertyChanged, "Slot 5 " .. kv[1])
+				fake.as(env, c4.advance, 20)
+			end
+			-- The same value reaches the core again, read in the new scale.
+			assert.same({ 5, 69, "F", { last_known = true } }, core.named("sensor_report")[2])
+			assert.same({ 5, 69, "F", { last_known = true } }, core.named("sensor_report")[3])
+		end)
+
 		it("reads VALUE with SCALE from a provider, and logs a value message with no known key once (finding 5)", function()
 			local env = start("release")
 			local lines = printed(function()
