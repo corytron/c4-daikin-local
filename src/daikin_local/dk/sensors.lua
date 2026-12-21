@@ -18,7 +18,9 @@
 --   m:rejoin_asks(now)              asks the sources whose rejoin time has come (rule 4)
 --   m:next_rejoin()                 the earliest of those times, for the caller's timer, or nil
 --   m:tick(now, tstat)              every poll, before average; tstat nil when there is none
---   m:average(now, preset, tstat)   -> tavg or nil, the slots used, the slots counted as occupied
+--   m:average(now, preset, tstat)   -> tavg or nil, the slots used, the slots counted as occupied, whether the
+--                                   thermostat was used. preset: { rule, set, weights = { t = w, [slot] = w } };
+--                                   a weight there replaces the configured one (D33, #98)
 --   m:gap(now, lost)                design E9
 --   m:persisted(now)                -> eight tables (SG13), times as ages at the save
 --   m:start(now, persisted, age)    after a load; persisted and age may be nil
@@ -27,8 +29,9 @@
 -- cfg (defaults are section 5.2's starting values): S 1800, lo 500, hi 4500, Dg 1000,
 -- Do 400, xo false (leave outliers out), Ts 21600, Ds 100, xs false (leave stuck slots
 -- out), rejoin 180, hold 600, nmin (nil: 2 with three or more slots configured, else 1),
--- slots[1..8] = nil (no source) or { weight = 0..10, sets = nil or { set1 = true, ... } },
--- the sensor sets of design section 6.2 the slot is in.
+-- tweight 0 (the thermostat's weight, D33), slots[1..8] = nil (no source) or { weight = 0..10, excluded = bool
+-- (SG17: out whatever a preset says), sets = nil or { set1 = true, ... } }, sensor sets the driver does not offer
+-- (D33 replaced them with weights per preset).
 --
 -- preset (design section 6.2) is nil or { set = "all" or "set1".."set4", rule = "none",
 -- "triple" or "only" }: a slot counts when the set is missing, unknown or "all", or the
@@ -58,7 +61,7 @@ local RULES = { none = true, triple = true, only = true }
 local SETS = { all = true, set1 = true, set2 = true, set3 = true, set4 = true }
 local DEFAULTS = {
 	S = 1800, lo = 500, hi = 4500, Dg = 1000, Do = 400, xo = false, Ts = 21600, Ds = 100, xs = false,
-	rejoin = 180, hold = 600,
+	rejoin = 180, hold = 600, tweight = 0,
 }
 
 sensors.N, sensors.NEG = N, NEG
@@ -110,7 +113,7 @@ local function config_slot(j, s)
 			sets[name] = on == true
 		end
 	end
-	return { weight = s.weight, sets = sets }
+	return { weight = s.weight, sets = sets, excluded = s.excluded == true }
 end
 
 local function config(cfg)
@@ -129,6 +132,9 @@ local function config(cfg)
 		end
 	end
 	c.xo, c.xs = c.xo == true, c.xs == true
+	if not whole(c.tweight) or c.tweight < 0 or c.tweight > 10 then
+		error("dk.sensors: tweight must be a whole number 0 to 10", 3)
+	end
 	c.slots, c.configured = {}, 0
 	for j = 1, N do
 		local s = cfg.slots and cfg.slots[j]
@@ -137,8 +143,9 @@ local function config(cfg)
 			c.configured = c.configured + 1
 		end
 	end
+	c.nmin_auto = cfg.nmin == nil
 	if cfg.nmin == nil then
-		c.nmin = c.configured >= 3 and 2 or 1 -- SG10
+		c.nmin = c.configured >= 3 and 2 or 1 -- SG10; average judges it again per preset (D33)
 	elseif whole(cfg.nmin) and cfg.nmin >= 0 then
 		c.nmin = cfg.nmin
 	else
@@ -381,13 +388,27 @@ function Sensors:_outliers(now, cnt)
 	return keep
 end
 
+-- A preset's weight for a source (D33): a whole number 0 to 10, else nil (the configured weight counts).
+local function preset_weight(weights, key)
+	local w = type(weights) == "table" and weights[key] or nil
+	if whole(w) and w >= 0 and w <= 10 then return w end
+	return nil
+end
+
+-- The weight slot j counts with: 0 when excluded (SG17), else the preset's, else its own.
+function Sensors:_weight(j, weights)
+	local s = self.cfg.slots[j]
+	if not s or s.excluded then return 0 end
+	return preset_weight(weights, j) or s.weight
+end
+
 -- Steps 1 to 3 of average: the slots counted, in slot order.
-function Sensors:_counted(now, set, tstat)
+function Sensors:_counted(now, set, tstat, weights)
 	local c, v = self.cfg, self.value
 	local cnt = {}
 	for j = 1, N do -- 1, and SG4 when the thermostat's reading is present
 		local s = c.slots[j]
-		if s and s.weight > 0 and v[j] ~= nil and not self.stale[j] and in_set(s, set)
+		if s and self:_weight(j, weights) > 0 and v[j] ~= nil and not self.stale[j] and in_set(s, set)
 			and (tstat == nil or math.abs(v[j] - tstat) <= c.Dg) and not (c.xs and self.stuck[j]) then
 			cnt[#cnt + 1] = j
 		end
@@ -397,9 +418,8 @@ end
 
 -- 4 (SG10): below the least number, an event on entry (one an hour at most) and every day
 -- while it lasts (SG8). Call average once per poll.
-function Sensors:_too_few(now, count)
-	local c = self.cfg
-	if c.configured == 0 then
+function Sensors:_too_few(now, count, nmin, in_use)
+	if in_use == 0 then
 		return
 	end
 	if self.few_since == nil then
@@ -411,7 +431,7 @@ function Sensors:_too_few(now, count)
 		return
 	end
 	self.ev_few = now
-	self.events[#self.events + 1] = { kind = "too_few", now = now, count = count, nmin = c.nmin, since = self.few_since }
+	self.events[#self.events + 1] = { kind = "too_few", now = now, count = count, nmin = nmin, since = self.few_since }
 end
 
 function Sensors:average(now, preset, tstat)
@@ -421,10 +441,24 @@ function Sensors:average(now, preset, tstat)
 	end
 	preset = type(preset) == "table" and preset or {}
 	local rule = RULES[preset.rule] and preset.rule or "none"
-	local cnt = self:_counted(now, preset.set, tstat)
-	if #cnt < c.nmin then
-		self:_too_few(now, #cnt)
-		return nil, {}, {}
+	local cnt = self:_counted(now, preset.set, tstat, preset.weights)
+	-- D33: the thermostat is one more source when its weight is above 0 and its reading is present.
+	local tw_set = preset_weight(preset.weights, "t") or c.tweight
+	local tw = tstat ~= nil and tw_set or 0
+	local count = #cnt + (tw > 0 and 1 or 0)
+	self.fresh = count
+	-- SG10 on Auto, per preset (D33): the slots configured, less those the preset sets to 0, and the thermostat
+	-- when weighed; so a preset of one room or of the thermostat alone is not "too few". With no preset weights and
+	-- the thermostat out this is section 5.2's count, the one the GPU model replays.
+	local in_use = tw_set > 0 and 1 or 0
+	for j = 1, N do
+		if c.slots[j] and preset_weight(preset.weights, j) ~= 0 then in_use = in_use + 1 end
+	end
+	local nmin = c.nmin
+	if c.nmin_auto then nmin = in_use >= 3 and 2 or 1 end
+	if count < nmin then
+		self:_too_few(now, count, nmin, in_use)
+		return nil, {}, {}, false
 	end
 	self.few_since = nil
 	local occd = {}
@@ -435,23 +469,23 @@ function Sensors:average(now, preset, tstat)
 	end
 	local use, w = cnt, {}
 	for _, j in ipairs(cnt) do
-		w[j] = c.slots[j].weight
+		w[j] = self:_weight(j, preset.weights)
 	end
 	if rule == "triple" then
 		for _, j in ipairs(occd) do
-			w[j] = 3 * c.slots[j].weight
+			w[j] = 3 * w[j]
 		end
 	elseif rule == "only" and #occd > 0 then
-		use = occd
+		use, tw = occd, 0 -- the thermostat is never occupied
 	end
-	local sw, sv = 0, 0
+	local sw, sv = tw, tw * (tstat or 0)
 	for _, j in ipairs(use) do
 		sw, sv = sw + w[j], sv + w[j] * v[j]
 	end
 	if sw == 0 then -- 6 (SG11)
-		return nil, {}, {}
+		return nil, {}, {}, false
 	end
-	return rmean(sv, sw), use, rule ~= "none" and occd or {}
+	return rmean(sv, sw), use, rule ~= "none" and occd or {}, tw > 0
 end
 
 -- Forgets one slot: its source changed, or it is being checked again (SG15).

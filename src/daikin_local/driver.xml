@@ -433,6 +433,26 @@
 				<readonly>false</readonly>
 				<tooltip>Until presets carry it (design 6.2, G4): one rule for all</tooltip>
 			</property>
+			<property>
+				<name>Thermostat Weight</name>
+				<type>LIST</type>
+				<items>
+					<item>0</item>
+					<item>1</item>
+					<item>2</item>
+					<item>3</item>
+					<item>4</item>
+					<item>5</item>
+					<item>6</item>
+					<item>7</item>
+					<item>8</item>
+					<item>9</item>
+					<item>10</item>
+				</items>
+				<default>0</default>
+				<readonly>false</readonly>
+				<tooltip>The thermostat's own reading in the average, like a room sensor (0: left out). A preset's own weight replaces it (D33)</tooltip>
+			</property>
 			<!-- Sensor slots (design 5, 5.1; K47): "Slot N <field>", parsed by one pattern (dk/slots.lua). A slot reads its temperature input (connection 100 + N) while it is bound, else the variable named here. -->
 			<property>
 				<name>Sensor Slot 1</name>

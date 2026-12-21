@@ -507,7 +507,8 @@ describe("presets (design 6.2, #88)", function()
 	local function fixture(opts)
 		opts = opts or {}
 		local sent, calls, logs, device = {}, {}, {}, {}
-		local store = { preset = opts.saved, hold = opts.hold, occurrence = opts.occurrence }
+		local store = { preset = opts.saved, hold = opts.hold, occurrence = opts.occurrence, weights = opts.weights }
+		local weights = {}
 		local clock = { t = opts.t or os.time({ year = 2026, month = 12, day = 21, hour = 7, min = 0, sec = 0 }) }
 		local p
 		p = proxy.new({
@@ -517,6 +518,8 @@ describe("presets (design 6.2, #88)", function()
 			store = { get = function(k) return store[k] end, set = function(k, v) store[k] = v end },
 			time = function() return clock.t end,
 			default_hold = function() return opts.default_hold end,
+			sources = opts.sources,
+			weights = function(w, name) weights[#weights + 1] = { w, name } end,
 		})
 		-- What dk.app does: the new targets come back at once, the override with them (cleared by the schedule).
 		local core = { heat = 2060, cool = 2500, refuse = false, override = false }
@@ -541,7 +544,7 @@ describe("presets (design 6.2, #88)", function()
 		p.ui.limits(1000, 3000, 1220, 3220) -- 50 to 86 °F, 54 to 90 °F (design 2.1)
 		if not opts.no_targets then p.ui.setpoints(core.heat, core.cool) end
 		local f = { p = p, sent = sent, calls = calls, logs = logs, device = device, store = store, core = core,
-			clock = clock }
+			clock = clock, weights = weights }
 		-- A change at the wall, as the core reports it: new targets and the manual override on.
 		function f.wall(heat, cool)
 			core.heat, core.cool, core.override = heat, cool, true
@@ -764,6 +767,102 @@ describe("presets (design 6.2, #88)", function()
 		f.p:create_presets()
 		assert.equal(1, #f.device)
 		assert.equal("Away", f.device[1][2].NAME)
+	end)
+
+	-- Sensor weights per preset (D33, #98).
+	local function weighted(name, heat, cool, w)
+		local extra = {}
+		for k, v in pairs(w) do extra[#extra + 1] = field("weight_" .. k, v) end
+		table.sort(extra)
+		return '<preset name="' .. name .. '" preset_fields="&lt;preset_fields&gt;' .. field("heat_setpoint_f", heat)
+			.. field("cool_setpoint_f", cool) .. table.concat(extra) .. '&lt;/preset_fields&gt;"/>'
+	end
+
+	it("adds a weight field per source in use to the template, labels escaped and cut (D33)", function()
+		local f = fixture({ sources = function()
+			return { { key = "t", label = "Thermostat weight" }, { key = 3, label = 'Den & "Office" weight' },
+				{ key = 4, label = string.rep("x", 60) } }
+		end })
+		local xml = f.named("PRESET_FIELDS_CHANGED")[1].XML
+		assert.matches('<field id="weight_t" type="number" label="Thermostat weight" min="0" max="10" res="1"/>', xml,
+			1, true)
+		assert.matches('id="weight_3" type="number" label="Den &amp; &quot;Office&quot; weight"', xml, 1, true)
+		assert.matches('id="weight_4" type="number" label="' .. string.rep("x", 40) .. '"', xml, 1, true)
+		assert.is_true(xml:find("weight_t", 1, true) > xml:find("cool_setpoint_f", 1, true))
+		-- The sources change: the template again; the same sources: nothing.
+		f.clear()
+		f.p:sources_changed()
+		assert.same({}, f.named("PRESET_FIELDS_CHANGED"))
+	end)
+
+	it("hands on the weights of the preset run by hand, and the Composer weights before any (D33)", function()
+		local f = fixture()
+		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { t = 2, [1] = 0 }), AWAY))
+		assert.same({ { nil, nil } }, f.weights)
+		f.p:received("SET_PRESET", { NAME = "Home" })
+		assert.same({ { t = 2, [1] = 0 }, "Home" }, f.weights[2])
+		assert.equal("Home", f.store.weights)
+		-- A preset with no weight fields: an empty table, every source at its Composer weight.
+		f.p:received("SET_PRESET", { NAME = "Away" })
+		assert.same({ {}, "Away" }, f.weights[3])
+	end)
+
+	it("follows an edit, under a hold too, a rename, and a deletion of that preset (D33)", function()
+		local f = fixture({ weights = "Home" })
+		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { t = 1 })))
+		assert.same({ { t = 1 }, "Home" }, f.weights[1])
+		f.wall(proxy.c_of_f(70), proxy.c_of_f(77)) -- a hold now
+		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { t = 1, [2] = 4 })))
+		assert.same({ { t = 1, [2] = 4 }, "Home" }, f.weights[2])
+		assert.same({}, (function() local c = {} for _, x in ipairs(f.calls) do
+			if x[1] == "user_target" then c[#c + 1] = x end end return c end)())
+		f.p:received("SET_PRESETS", list(weighted("Day", 69, 77, { t = 1, [2] = 4 }):gsub("<preset ",
+			'<preset previous_name="Home" ', 1)))
+		assert.equal("Day", f.store.weights)
+		assert.same({ { t = 1, [2] = 4 }, "Day" }, f.weights[3])
+		f.p:received("SET_PRESETS", list(weighted("Day", 69, 77, { t = 1, [2] = 4 })))
+		assert.equal(3, #f.weights) -- the same weights: nothing handed on
+		f.p:received("SET_PRESETS", list(AWAY))
+		assert.same({ nil, nil }, f.weights[4])
+		-- Deleted is forgotten: a new preset of that name later does not take its place.
+		assert.equal("", f.store.weights)
+		f.p:received("SET_PRESETS", list(AWAY, weighted("Day", 70, 77, { t = 9 })))
+		assert.equal(4, #f.weights)
+	end)
+
+	it("hands the weights on again when the core attaches after the list (review)", function()
+		local f = fixture({ weights = "Home" })
+		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { t = 1 })))
+		f.p:attach({})
+		assert.same({ { t = 1 }, "Home" }, f.weights[2])
+	end)
+
+	it("hands on the weights of the event hold off applies", function()
+		local f = fixture()
+		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { [2] = 6 })))
+		f.p:received("SET_EVENTS", { XML = '<events><event preset="Home" weekday="1" hour="6" minute="0"/></events>' })
+		f.p:received("SET_EVENT", { PRESET = "Home" })
+		f.wall(proxy.c_of_f(72), proxy.c_of_f(77))
+		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { [2] = 6 }), AWAY))
+		f.p:received("SET_PRESET", { NAME = "Away" })
+		assert.same({ {}, "Away" }, f.weights[#f.weights])
+		f.p:received("SET_MODE_HOLD", { MODE = "Off" })
+		assert.same({ { [2] = 6 }, "Home" }, f.weights[#f.weights])
+	end)
+
+	it("cuts a label on a character, never inside one", function()
+		local presets = require("dk.presets")
+		assert.equal("ab", presets.cut("ab\195\169", 3))
+		assert.equal("ab\195\169", presets.cut("ab\195\169", 4))
+		assert.equal("abc", presets.cut("abc", 40))
+	end)
+
+	it("hands on a scheduled preset's weights", function()
+		local f = fixture()
+		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { [1] = 5 })))
+		f.p:received("SET_EVENTS", { XML = '<events><event preset="Home" weekday="1" hour="7" minute="0"/></events>' })
+		f.p:received("SET_EVENT", { PRESET = "Home" })
+		assert.same({ { [1] = 5 }, "Home" }, f.weights[#f.weights])
 	end)
 
 	-- Hold and the schedule's events (design 6.2; K20, K21, E11; D31; #90). The clock is Monday 2026-12-21 07:00.

@@ -57,6 +57,7 @@
 --   core:sensor_report(slot, value, scale, info)   scale "C", "F" or "F10" (tenths of °F); converted to cC (SG3).
 --                                  info is reserved, optional and ignored: { last_known = bool, timestamp = seconds }
 --   core:sensor_occupancy(slot, bool)
+--   core:preset_weights(table or nil)    the sensor weights of the preset last applied, { t = w, [slot] = w } (D33)
 --   core:sensor_unavailable(slot, why)   why optional: "source missing", "own device", "unbound", "unavailable";
 --                                  "source missing" fires "Sensor Source Missing", at most once per slot per hour
 --   core:property_changed(name, value)       every input property of section 6.3 (names: app.NAMES)
@@ -66,8 +67,8 @@
 --
 -- Writes: the client asks again, as each write leaves its queue, whether writes are allowed (dk.client may_write),
 -- so a write waiting when identity falls in doubt or another thermostat is picked never goes out (DF9, E7).
--- Not built: the schedule's events and hold (section 6.2, #80); one sensor set, "all". Presets are dk/proxy.lua's:
--- a preset's targets reach the core through user_target (#88).
+-- Presets, the schedule and hold are dk/proxy.lua's and dk/schedule.lua's: a preset's targets reach the core through
+-- user_target (#88, #90), its sensor weights through preset_weights (#98).
 
 local sensors = require("dk.sensors")
 local client = require("dk.client")
@@ -511,7 +512,7 @@ function App:sensor_config()
 	for j = 1, N do
 		local w = self.weights[j]
 		if w ~= nil then
-			cfg.slots[j] = { weight = self.excluded[j] and 0 or w }
+			cfg.slots[j] = { weight = w, excluded = self.excluded[j] == true } -- out whatever a preset says (D33)
 		end
 	end
 	return cfg

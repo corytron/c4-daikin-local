@@ -222,6 +222,26 @@ describe("dk.app", function()
 		assert.matches("accepted", w.props["Last Write"])
 	end)
 
+	it("weighs the thermostat by its property and a preset's weights over the Composer ones (D33, #98)", function()
+		local w, core = running(nil, { ["Slot 1 Weight"] = "1", ["Thermostat Weight"] = "1" })
+		core:sensor_report(1, 70, "F") -- 2111 cC, the thermostat reads 2000
+		w.advance(31)
+		assert.are.equal(2056, core.tavg)
+		core:preset_weights({ t = 0 }) -- the room alone
+		w.advance(31)
+		assert.are.equal(2111, core.tavg)
+		core:preset_weights({ [1] = 0, t = 3 }) -- the thermostat alone: the plain thermostat
+		w.advance(31)
+		assert.are.equal(2000, core.tavg)
+		core:preset_weights(nil) -- back to the Composer weights
+		w.advance(31)
+		assert.are.equal(2056, core.tavg)
+		core:command("Exclude Sensor", { Slot = "1" }) -- the dealer's exclusion wins over any preset
+		core:preset_weights({ [1] = 5 })
+		w.advance(31)
+		assert.are.equal(2000, core.tavg)
+	end)
+
 	it("logs at debug level what a poll showed, on change only, each sensor report, and why a write went (#63)", function()
 		local w, core = running(nil, ONE_SLOT)
 		local function lines(pattern)
