@@ -176,10 +176,11 @@ local function ask_sensor(n)
 	if not n or n < 1 or n > slots_mod.COUNT then return end
 	if slots:is_bound(n) then return ask_slot(n) end
 	local dev, var = slots:source(n)
+	log("debug", "slot %d asked: watching device %s variable %s", n, tostring(dev), tostring(var))
 	if not dev then return end
 	pcall(C4.SetTimer, C4, 10, function()
 		local ok, value = pcall(C4.GetDeviceVariable, C4, dev, var)
-		if ok and value ~= nil then slot_event(slots:watched(dev, var, value, true)) end
+			if ok and value ~= nil then slot_event(slots:watched(dev, var, value, true)) end
 	end)
 end
 
@@ -280,7 +281,9 @@ local function late_init()
 	for n = 1, slots_mod.COUNT do
 		local ok, provider = pcall(C4.GetBoundProviderDevice, C4, me, slots_mod.binding_of_slot(n))
 		if ok and type(provider) == "table" then provider = next(provider) end
-		if ok and tonumber(provider) then slot_bound(n, true, tonumber(provider)) end
+		-- An input with nothing bound answers 0 on OS 3.4.2, nil by the API page (#96): neither is a provider.
+		provider = ok and tonumber(provider) or 0
+		if provider > 0 then slot_bound(n, true, provider) end
 	end
 	slot_events(slots:rewatch())
 	local ok, timer = pcall(C4.SetTimer, C4, 3600000, function() slot_events(slots:rewatch()) end, true)
@@ -345,6 +348,7 @@ function OnBindingChanged(binding, _, bound, other_id)
 end
 
 function OnWatchedVariableChanged(device, variable, value)
+	log("debug", "watched variable %s of device %s = %s", tostring(variable), tostring(device), tostring(value))
 	slot_event(slots:watched(device, variable, value))
 end
 
