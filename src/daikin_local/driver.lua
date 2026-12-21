@@ -209,7 +209,9 @@ for _, name in ipairs(surface.COMMANDS) do
 	dispatch.actions[key] = fn
 end
 for _, name in ipairs(surface.PROXY_ACTIONS) do
-	dispatch.actions[(name:gsub("%s+", "_"))] = function() proxy:create_presets() end
+	local key = (name:gsub("%s+", "_"))
+	dispatch.actions[key] = function() proxy:create_presets() end
+	dispatch.commands[key] = dispatch.actions[key] -- as the commands above; the dev loop runs actions this way
 end
 local function set_debug(value)
 	debug_on = value == "On"
