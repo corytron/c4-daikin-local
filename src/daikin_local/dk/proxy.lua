@@ -400,7 +400,13 @@ end
 function P:load_weights()
 	if self.weights_loaded then return end
 	self.weights_loaded = true
+	-- Nothing saved yet (a preset applied before this build, or never): the preset shown as active stands for the
+	-- one applied last, as it was (#103).
 	self.weights_name = self:stored("weights")
+	if self.weights_name == nil then
+		self:load_active()
+		self.weights_name = self.active
+	end
 end
 
 -- The preset last applied: its weights count from now on.
@@ -548,7 +554,12 @@ function P:take_presets(params)
 			list[#list + 1] = p
 			by[key] = p
 			local h, c = self:targets(p)
-			names[#names + 1] = string.format("%s %s/%s", p.name:sub(1, 40), deg(self, h), deg(self, c))
+			local w, ws = presets.weights(p.fields), {}
+			for _, k in ipairs({ "t", 1, 2, 3, 4, 5, 6, 7, 8 }) do
+				if w[k] ~= nil then ws[#ws + 1] = string.format(" w%s=%d", tostring(k), w[k]) end
+			end
+			names[#names + 1] = string.format("%s %s/%s%s", p.name:sub(1, 40), deg(self, h), deg(self, c),
+				table.concat(ws))
 		end
 	end
 	self.list, self.by_name = list, by

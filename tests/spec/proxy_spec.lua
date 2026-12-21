@@ -832,6 +832,12 @@ describe("presets (design 6.2, #88)", function()
 		assert.equal(4, #f.weights)
 	end)
 
+	it("takes the active preset's weights when none was saved yet (an upgrade, #103)", function()
+		local f = fixture({ saved = "Home" })
+		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { t = 1 })))
+		assert.same({ { t = 1 }, "Home" }, f.weights[1])
+	end)
+
 	it("hands the weights on again when the core attaches after the list (review)", function()
 		local f = fixture({ weights = "Home" })
 		f.p:received("SET_PRESETS", list(weighted("Home", 69, 77, { t = 1 })))
