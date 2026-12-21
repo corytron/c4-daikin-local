@@ -905,6 +905,27 @@ describe("presets (design 6.2, #88)", function()
 		assert.equal(1, #f.named("EXTRAS_SETUP_CHANGED"))
 	end)
 
+	it("shows the offset and the thermostat's own setpoints in a Setpoints section after Rooms (#114)", function()
+		local srcs = { { key = "t", label = "Thermostat weight", name = "Thermostat" } }
+		local f = fixture({ sources = function() return srcs end })
+		f.clear()
+		f.p.ui.rooms({ "avg=68.0 °F", "t=70.5 °F", "off=+2.5 °F", "heat=70.5 °F", "cool=78.4 °F" })
+		assert.equal('<extras_setup><extra><section label="Rooms">'
+			.. '<object type="text" id="room_avg" label="Average" value="68.0 °F"/>'
+			.. '<object type="text" id="room_t" label="Thermostat" value="70.5 °F"/>'
+			.. '</section><section label="Setpoints">'
+			.. '<object type="text" id="sp_offset" label="Offset" value="+2.5 °F"/>'
+			.. '<object type="text" id="sp_heat" label="Thermostat heat" value="70.5 °F"/>'
+			.. '<object type="text" id="sp_cool" label="Thermostat cool" value="78.4 °F"/>'
+			.. "</section></extra></extras_setup>", f.named("EXTRAS_SETUP_CHANGED")[1].XML)
+		f.clear()
+		f.p.ui.rooms({ "avg=68.0 °F", "t=70.5 °F", "off=none", "heat=68.0 °F", "cool=75.9 °F" }) -- values only
+		assert.same({}, f.named("EXTRAS_SETUP_CHANGED"))
+		assert.equal('<extras_state><extra><object id="room_avg" value="68.0 °F"/><object id="room_t" value="70.5 °F"/>'
+			.. '<object id="sp_offset" value="none"/><object id="sp_heat" value="68.0 °F"/>'
+			.. '<object id="sp_cool" value="75.9 °F"/></extra></extras_state>', f.named("EXTRAS_STATE_CHANGED")[1].XML)
+	end)
+
 	-- Hold and the schedule's events (design 6.2; K20, K21, E11; D31; #90). The clock is Monday 2026-12-21 07:00.
 	local function event(name, day, hour, minute)
 		return string.format('<event preset_id="1" preset="%s" weekday="%d" hour="%d" minute="%d"/>', name, day, hour,

@@ -34,6 +34,7 @@ is no release yet.
 - A much shorter Composer page: pick the ecobee room sensors by room and name (Room Sensors), say whether the thermostat's own reading counts (Count the Thermostat), how occupied rooms count, and the default hold. Each room sensor in use gets a read-only line with its reading. The tuning settings keep working behind Advanced Settings, and Status says in one line what the house is running on (#100).
 - The thermostat can now be a room's thermostat in Composer (a room's Temperature and Temperature Control connections; #112).
 - Editing the preset that is selected applies its new heat and cool targets at once, also while a hold is on; before, a hold (which picking a preset in the app always sets) kept the old targets (#110).
+- The thermostat's Extras page in the app has a Setpoints section under Rooms: the offset the driver is applying, and the heat and cool setpoints the thermostat itself shows. With room sensors on, those are higher or lower than the targets on the main screen (#114).
 
 ### Known limits
 
