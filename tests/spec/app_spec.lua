@@ -315,6 +315,17 @@ describe("dk.app", function()
 		assert.are.equal(1, w.count(E.override_off))
 	end)
 
+	it("says the equipment is waiting in states 6 and 7, never a fault (T33, #92)", function()
+		local w, core = running()
+		core:user_target(2110, nil) -- a target set: the first start's note is gone
+		w.th.state = 6
+		w.advance(31)
+		assert.matches("^waiting", w.ui.message[1])
+		w.th.state = 5
+		w.advance(31)
+		assert.is_nil(w.ui.message[1])
+	end)
+
 	it("sends a Navigator change and keeps a nil setpoint", function()
 		local w, core = running()
 		core:user_target(2110, nil)

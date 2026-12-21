@@ -26,6 +26,7 @@ is no release yet.
 - The log names the presets Control4 holds for the thermostat each time it sends them (#83).
 - Presets: the Control4 app shows a Presets list for the thermostat. Picking a preset sets its heat and cool targets, and the app names the preset while the targets are its own; a target changed at the wall or in the app clears the name. Editing the active preset applies its new targets; renaming or deleting it is followed. The Composer action **Create Home, Away and Sleep Presets** adds Home 69 / 77 °F, Away 64 / 80 °F and Sleep 66 / 76 °F, leaving a preset of the same name alone. The app's Schedule tab is on (#88).
 - Hold and the schedule: events made on the app's Schedule tab now apply their preset. Changing a target by hand (in the app, by programming, at the wall) or picking a preset sets a hold, **Until Next** by default (the new **Default Hold** property can make it Permanent): the next scheduled event ends Until Next and applies, a Permanent hold keeps your targets until you set the hold to Off, and Off goes back to the event in force. An event Control4 sends again after a reconnect or a restart is recognised and changes nothing, so it never undoes your change (#90).
+- The Control4 app shows the thermostat Off while its mode is off, Dehumidify while it cools to dry the air, whether the fan is running, and "waiting" while the equipment waits out its start delay. The thermostat is flagged as a heat pump when it offers emergency heat, so programming can use it (#92).
 
 ### Known limits
 

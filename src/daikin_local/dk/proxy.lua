@@ -45,12 +45,14 @@ local FAN_BY_NAME = { auto = 0, on = 1, circulate = 2 }
 proxy.FAN_MODES = "Auto,On,Circulate"
 
 -- Daikin's `state` 1 to 8 mapped once (design 6.1 "States and fan"). Must match <hvac_states> in driver.xml (a static
--- capability, TS 100). 2 is overcool for dehumidification, shown as cooling (T32); 4 with the fan alone (design 2.1);
+-- capability, TS 100). 2 is overcool for dehumidification, shown as Dehumidify (T32, #92); 4 with the fan alone
+-- (design 2.1); with the mode off the state is Off, whatever the thermostat reports (#92);
 -- 6 and 7 are the waiting states, shown idle (T33); 8 is auxiliary heat (T31). Rows 1, 3 and 5 follow the order the
 -- open-source clients cited in T33 use (1 cool, 3 heat, 5 idle) and are to be checked against Daikin's Local API page
 -- (local/proxy-build-notes.md). Anything else, 0 included, is Unknown (T35).
 proxy.STATE_NAMES = {
-	[1] = "Cool", [2] = "Cool", [3] = "Heat", [4] = "Fan", [5] = "Idle", [6] = "Idle", [7] = "Idle", [8] = "Aux Heat",
+	[1] = "Cool", [2] = "Dehumidify", [3] = "Heat", [4] = "Fan", [5] = "Idle", [6] = "Idle", [7] = "Idle",
+	[8] = "Aux Heat",
 }
 proxy.HVAC_STATES = "Off,Heat,Cool,Aux Heat,Fan,Idle,Dehumidify,Unknown"
 
@@ -245,11 +247,22 @@ function P:send_modes()
 		CAN_COOL = tostring(has[2] or false),
 		CAN_AUTO = tostring(has[3] or false),
 	})
+	-- A heat pump: only a heat pump with backup heat offers emergency heat (#92; TS 120/_137, the HEATPUMP variable).
+	local pump = has[4] and true or false
+	self:notify("heat_pump", pump, "HEAT_PUMP_MODE", { HAS_HEAT_PUMP = tostring(pump) })
 end
+
+-- The thermostat calls for heat, cool, aux heat or the fan alone: the blower runs (#92).
+local CALLS = { [1] = true, [2] = true, [3] = true, [4] = true, [8] = true }
 
 function P:send_state()
 	local s = self.held.state
 	if s == nil then return end
+	self:send_fan_state()
+	if self.held.mode == 0 then
+		self:notify("state", "Off", "HVAC_STATE_CHANGED", { STATE = "Off" }) -- TS 120/_210
+		return
+	end
 	local name = proxy.STATE_NAMES[s]
 	if not name then
 		name = "Unknown"
@@ -259,6 +272,18 @@ function P:send_state()
 		end
 	end
 	self:notify("state", name, "HVAC_STATE_CHANGED", { STATE = name }) -- TS 120/_210
+end
+
+-- Fan running (TS 120/_130): On when the thermostat says its fan runs (`fanState` 1) or it calls for heat, cool, aux
+-- heat or the fan (`state` 1 to 4, 8). On the owner's Fit `fanState` read 0 while it called for heat, so `fanState`
+-- alone would show the blower off while it ran (T36 revisited, #92). Must match <fan_states> in driver.xml.
+function P:send_fan_state()
+	local fs, s = self.held.fan_state, self.held.state
+	if fs == nil and s == nil then return end
+	local on = (tonumber(fs) or 0) >= 1 or CALLS[tonumber(s)] == true
+	if self.held.mode == 0 and (tonumber(fs) or 0) < 1 then on = false end
+	local name = on and "On" or "Off"
+	self:notify("fan_state", name, "FAN_STATE_CHANGED", { STATE = name })
 end
 
 function P:send_fan()
@@ -568,6 +593,7 @@ function P:make_ui()
 			me:say("warn", "mode %s has no Control4 name; not shown", tostring(m))
 		end
 		me:send_mode()
+		me:send_state() -- Off follows the mode (#92)
 	end)
 	ui.modes = method(function(list)
 		if type(list) ~= "table" then return end
@@ -579,6 +605,11 @@ function P:make_ui()
 		me:send_state()
 	end)
 	-- Always sent: the core calls fan again after a refused change so Navigator snaps back (app_start set_fan).
+	-- Not in the brief's interface: the thermostat's `fanState` (#92).
+	ui.fan_state = method(function(fs)
+		me.held.fan_state = tonumber(fs)
+		me:send_fan_state()
+	end)
 	ui.fan = method(function(f)
 		me.held.fan = tonumber(f)
 		me.sent.fan = nil

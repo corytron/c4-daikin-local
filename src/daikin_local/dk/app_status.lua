@@ -250,7 +250,14 @@ local function message(app, p, poll)
 			return note.text
 		end
 	end
-	return poll and limited(p, poll) or nil
+	local lim = poll and limited(p, poll)
+	if lim then
+		return lim
+	end
+	if poll and (poll.state == 6 or poll.state == 7) then -- T33: never a fault
+		return "waiting: the equipment starts when its delay is over"
+	end
+	return nil
 end
 
 local function navigator(self, app, p, poll)
@@ -282,6 +289,9 @@ local function navigator(self, app, p, poll)
 		self:ui("mode", mode)
 		if poll.available_modes then
 			self:ui("modes", poll.available_modes)
+		end
+		if poll.fan_state then
+			self:ui("fan_state", poll.fan_state) -- before the state, which sends the fan running with it (#92)
 		end
 		if poll.state then
 			self:ui("state", poll.state)
