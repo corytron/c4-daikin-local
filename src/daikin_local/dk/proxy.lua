@@ -339,19 +339,33 @@ function P:set_active(name)
 	end
 end
 
+-- A preset's targets in cC, read in the proxy's scale as it is now: kept as fields, never converted ahead, because
+-- the list can arrive before the first poll gives the scale (#88 review).
+function P:targets(p)
+	return self:field_cc(p.fields, "heat"), self:field_cc(p.fields, "cool")
+end
+
 -- True when what Navigator shows is the preset's targets (a side the preset leaves out always matches).
 function P:at_preset(p)
-	local h, c = self.held.heat, self.held.cool
-	return (p.heat == nil or self:shown(p.heat) == self:shown(h))
-		and (p.cool == nil or self:shown(p.cool) == self:shown(c))
+	local ph, pc = self:targets(p)
+	return (ph == nil or self:shown(ph) == self:shown(self.held.heat))
+		and (pc == nil or self:shown(pc) == self:shown(self.held.cool))
+end
+
+local FIELD_IDS = { "heat_setpoint_f", "heat_setpoint_c", "cool_setpoint_f", "cool_setpoint_c" }
+local function same_targets(a, b)
+	for _, id in ipairs(FIELD_IDS) do
+		if tonumber(a.fields[id]) ~= tonumber(b.fields[id]) then return false end
+	end
+	return true
 end
 
 -- PRESET_CHANGED (TS 120/_250): the active preset's name while the targets are its own, else empty. Nothing is
--- judged before both targets and the list are known: after a reload the saved name stays until they are.
+-- judged before the scale, both targets and the list are known: after a reload the saved name stays until they are.
 function P:send_preset()
 	self:load_active()
 	local name = self.active
-	if name and self.held.heat and self.held.cool and self.by_name then
+	if name and self.held.units ~= nil and self.held.heat and self.held.cool and self.by_name then
 		local p = self.by_name[name:lower()]
 		if p and not self:at_preset(p) then
 			self:say("info", "the targets moved off preset %s; no preset is shown", name)
@@ -398,16 +412,21 @@ function P:run_preset(params)
 		self:send_preset()
 		return
 	end
-	if p.heat == nil and p.cool == nil then
+	local heat, cool = self:targets(p)
+	if heat == nil and cool == nil then
 		self:say("warn", "preset %s has no heat or cool target; nothing applied", p.name)
 		self.sent.preset = nil
 		self:send_preset()
 		return
 	end
-	self:say("info", "preset %s: heat %s, cool %s", p.name, deg(self, p.heat), deg(self, p.cool))
+	self:say("info", "preset %s: heat %s, cool %s", p.name, deg(self, heat), deg(self, cool))
 	self:set_active(p.name)
 	self.sent.preset = nil -- answered every time (TS 130/_186): by the core's new targets, or here
-	self:call("user_target", p.heat, p.cool)
+	self:call("user_target", heat, cool)
+	if self.held.heat == nil or self.held.cool == nil then
+		self:say("warn", "preset %s not applied: no targets yet (before the first poll)", p.name)
+		self:set_active(nil)
+	end
 	if self.sent.preset == nil then self:send_preset() end
 end
 
@@ -421,11 +440,11 @@ function P:take_presets(params)
 	for _, e in ipairs(presets.parse(xml)) do
 		local key = e.name:lower()
 		if by[key] == nil then
-			local p = { name = e.name, id = e.id, previous = e.previous,
-				heat = self:field_cc(e.fields, "heat"), cool = self:field_cc(e.fields, "cool") }
+			local p = { name = e.name, id = e.id, previous = e.previous, fields = e.fields }
 			list[#list + 1] = p
 			by[key] = p
-			names[#names + 1] = string.format("%s %s/%s", p.name, deg(self, p.heat), deg(self, p.cool))
+			local h, c = self:targets(p)
+			names[#names + 1] = string.format("%s %s/%s", p.name:sub(1, 40), deg(self, h), deg(self, c))
 		end
 	end
 	self.list, self.by_name = list, by
@@ -447,11 +466,13 @@ function P:take_presets(params)
 				self:say("info", "preset %s was deleted; no preset is shown and the targets stay", name)
 				self:set_active(nil)
 			end
-		elseif old and old[key] and (old[key].heat ~= now.heat or old[key].cool ~= now.cool)
-			and (now.heat ~= nil or now.cool ~= nil) then
-			self:say("info", "preset %s was edited: heat %s, cool %s applied", now.name, deg(self, now.heat),
-				deg(self, now.cool))
-			self:call("user_target", now.heat, now.cool)
+		else
+			if now.name ~= name then self:set_active(now.name) end -- renamed by case only
+			local h, c = self:targets(now)
+			if old and old[key] and not same_targets(old[key], now) and (h ~= nil or c ~= nil) then
+				self:say("info", "preset %s was edited: heat %s, cool %s applied", now.name, deg(self, h), deg(self, c))
+				self:call("user_target", h, c)
+			end
 		end
 	end
 	self:send_preset()

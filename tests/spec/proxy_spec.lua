@@ -483,7 +483,7 @@ describe("presets (design 6.2, #88)", function()
 			core.heat, core.cool = heat or core.heat, cool or core.cool
 			p.ui.setpoints(core.heat, core.cool)
 		end })
-		p.ui.units(opts.units or 0)
+		if not opts.no_units then p.ui.units(opts.units or 0) end
 		p.ui.limits(1000, 3000, 1220, 3220) -- 50 to 86 °F, 54 to 90 °F (design 2.1)
 		if not opts.no_targets then p.ui.setpoints(core.heat, core.cool) end
 		local f = { p = p, sent = sent, calls = calls, logs = logs, device = device, store = store, core = core }
@@ -560,6 +560,37 @@ describe("presets (design 6.2, #88)", function()
 		f.p:received("SET_PRESET", { PRESET_ID = "7" })
 		assert.same({ { "user_target", 2150, 2500 } }, f.calls)
 		assert.equal("Cosy", f.last_preset())
+	end)
+
+	it("reads a list that came before the scale in the scale that follows (#88 review)", function()
+		local f = fixture({ no_units = true, saved = "Cosy", no_targets = true })
+		local fields = "&lt;preset_fields&gt;" .. field("heat_setpoint_f", "72") .. field("heat_setpoint_c", "22.5")
+			.. field("cool_setpoint_f", "77") .. field("cool_setpoint_c", "25") .. "&lt;/preset_fields&gt;"
+		local xml = { XML = '<presets><preset name="Cosy" preset_fields="' .. fields .. '"/></presets>' }
+		f.p:received("SET_PRESETS", xml)
+		f.p.ui.units(1)
+		f.p.ui.setpoints(2250, 2500)
+		assert.equal("Cosy", f.last_preset()) -- judged in °C: still Cosy
+		f.clear()
+		f.p:received("SET_PRESETS", xml) -- the same list again: no edit
+		assert.same({}, f.calls)
+		f.p:received("SET_PRESET", { NAME = "Cosy" })
+		assert.same({ { "user_target", 2250, 2500 } }, f.calls)
+	end)
+
+	it("forgets a preset run before the first poll, and follows a rename by case", function()
+		local f = fixture({ no_targets = true })
+		f.core.refuse = true
+		f.p.attach(f.p, { user_target = function() end }) -- the core before its first poll renders no targets
+		f.p:received("SET_PRESETS", list(HOME))
+		f.p:received("SET_PRESET", { NAME = "Home" })
+		assert.equal("", f.last_preset())
+		assert.equal("", f.store.preset)
+		local g = fixture()
+		g.p:received("SET_PRESETS", list(HOME))
+		g.p:received("SET_PRESET", { NAME = "Home" })
+		g.p:received("SET_PRESETS", list(preset("HOME", 69, 77)))
+		assert.equal("HOME", g.last_preset())
 	end)
 
 	it("stops showing the preset once a target moves off it, and keeps it while it does not", function()

@@ -23,7 +23,6 @@ presets.STARTERS = {
 }
 
 presets.MAX = 50        -- presets read from one list; the rest are ignored (a guard, not a Control4 limit)
-presets.NAME_MAX = 64   -- characters of a name kept
 
 local function unescape(s)
 	return (s:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&apos;", "'"):gsub("&#39;", "'")
@@ -55,12 +54,12 @@ function presets.parse(xml)
 	for attrs in xml:gmatch("<preset%s([^>]*)>") do
 		local name = attr(attrs, "name")
 		if name then
-			name = unescape(name):sub(1, presets.NAME_MAX)
+			name = unescape(name) -- kept whole: SET_PRESET and PRESET_CHANGED use it as Control4 has it
 			local previous = attr(attrs, "previous_name")
 			list[#list + 1] = {
 				name = name,
 				id = attr(attrs, "preset_id"),
-				previous = previous and unescape(previous):sub(1, presets.NAME_MAX) or nil,
+				previous = previous and unescape(previous) or nil,
 				fields = fields_of(attr(attrs, "preset_fields")),
 			}
 			if #list >= presets.MAX then break end
