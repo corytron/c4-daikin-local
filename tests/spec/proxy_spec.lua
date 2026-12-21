@@ -241,6 +241,25 @@ describe("commands from Navigator and programming", function()
 		assert.same({ { SCALE = "FAHRENHEIT" } }, h.named("SCALE_CHANGED"))
 	end)
 
+	it("names the presets SET_PRESETS carries, and applies none (#83)", function()
+		local h = harness()
+		h.clear()
+		local xml = '<presets><preset preset_id="1" name="Home" preset_fields="&lt;preset_fields/&gt;"/>'
+			.. '<preset preset_id="2" previous_name="Out" name="Away" preset_fields="&lt;preset_fields/&gt;"/></presets>'
+		assert.is_true(h.p:received("SET_PRESETS", { XML = xml }))
+		assert.is_true(h.p:received("SET_PRESETS", {}))
+		-- As OS 3.4.2 sends it (measured, #83): no preset_id.
+		assert.is_true(h.p:received("SET_PRESETS", { XML = '<presets><preset name="Test" preset_fields="&lt;'
+			.. 'preset_fields&gt;&lt;field id=&quot;heat_setpoint_f&quot; value=&quot;68&quot;/&gt;'
+			.. '&lt;/preset_fields&gt;"/></presets>' }))
+		assert.same({}, h.calls)
+		local infos = {}
+		for _, l in ipairs(h.logs) do if l[1] == "info" then infos[#infos + 1] = l[2] end end
+		assert.matches("2 preset%(s%) %[Home, Away%]", infos[1])
+		assert.matches("0 preset%(s%) %[%]", infos[2])
+		assert.matches("1 preset%(s%) %[Test%]", infos[3])
+	end)
+
 	it("maps the remote sensor switch to averaging (K34)", function()
 		local h = harness()
 		h.p:received("SET_REMOTE_SENSOR", { IN_USE = "False" })

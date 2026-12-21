@@ -138,6 +138,79 @@ function M.server_data(_, data, address, port)
 	if server and not server.done then heard(server, "server", data, tostring(address) .. ":" .. tostring(port)) end
 end
 
-M.commands = { Dev_Probe_Mdns = M.probe }
+-- Dev Presets (#83, stage 1 of #80): what a driver can do with presets on OS 3.4.2. Calls used:
+--   C4:SendToProxy (API 25_proxy; "NOTIFY" as in TS 125/_70-CAN_PRESET), C4:GetDeviceID (22_miscellaneous),
+--   C4:GetProxyDevicesById (25_proxy/_2), C4:SendToDevice (32_serial_network_device/_19, the path a public
+--   driver uses for PRESET_EVENT_ADD), PRESET_ADD and PRESET_DELETE (TS 130/_80, _90), PRESET_FIELDS_CHANGED
+--   (TS 120/_260). What comes back is SET_PRESETS, logged by dk/proxy.lua.
+--
+--   tools/devctl.py run "Dev Presets" ON=true          (or ON=false)
+--   tools/devctl.py run "Dev Preset Add" NAME=Test HEAT=68 COOL=78 VIA=device   (or VIA=proxy)
+--   tools/devctl.py run "Dev Preset Delete" NAME=Test VIA=device
+local PROXY_BINDING = 5001
+
+local FIELDS = '<preset_fields>'
+	.. '<field id="heat_setpoint_f" type="number" label="Heat" min="50" max="86" res="1"/>'
+	.. '<field id="cool_setpoint_f" type="number" label="Cool" min="54" max="90" res="1"/>'
+	.. '</preset_fields>'
+
+local function proxy_ids()
+	local ok, a, b, c = pcall(C4.GetProxyDevicesById, C4, C4:GetDeviceID())
+	say("GetProxyDevicesById -> %s, %s, %s, %s", tostring(ok), tostring(a), tostring(b), tostring(c))
+	return ok and tonumber(a) or nil
+end
+
+local function to_proxy(command, params, via)
+	if via == "proxy" then
+		return call("SendToProxy " .. command, function()
+			return C4:SendToProxy(PROXY_BINDING, command, params, "COMMAND")
+		end)
+	end
+	local id = proxy_ids()
+	if not id then
+		say("%s not sent: no proxy device id", command)
+		return false
+	end
+	return call("SendToDevice " .. id .. " " .. command, function() return C4:SendToDevice(id, command, params) end)
+end
+
+function M.presets(params)
+	local on = tostring(params and params.ON or "true") == "true"
+	local flag = on and "True" or "False"
+	call("DYNAMIC_CAPABILITIES_CHANGED CAN_PRESET=" .. flag, function()
+		return C4:SendToProxy(PROXY_BINDING, "DYNAMIC_CAPABILITIES_CHANGED",
+			{ CAN_PRESET = flag, CAN_PRESET_SCHEDULE = flag }, "NOTIFY")
+	end)
+	if on then
+		call("PRESET_FIELDS_CHANGED", function()
+			return C4:SendToProxy(PROXY_BINDING, "PRESET_FIELDS_CHANGED", { XML = FIELDS }, "NOTIFY")
+		end)
+	end
+end
+
+local function whole(v, default)
+	v = tonumber(v)
+	return v and math.floor(v + 0.5) or default
+end
+
+function M.preset_add(params)
+	params = params or {}
+	local name = tostring(params.NAME or "Test")
+	local fields = string.format('<preset_fields><field id="heat_setpoint_f" value="%d"/>'
+		.. '<field id="cool_setpoint_f" value="%d"/></preset_fields>', whole(params.HEAT, 68), whole(params.COOL, 78))
+	to_proxy("PRESET_ADD", { NAME = name, PRESET_FIELDS = fields }, params.VIA)
+end
+
+function M.preset_delete(params)
+	params = params or {}
+	to_proxy("PRESET_DELETE", { NAME = tostring(params.NAME or "Test") }, params.VIA)
+end
+
+M.commands = {
+	Dev_Probe_Mdns = M.probe,
+	Dev_Presets = M.presets,
+	Dev_Preset_Add = M.preset_add,
+	Dev_Preset_Delete = M.preset_delete,
+}
 
 return M

@@ -514,10 +514,23 @@ HANDLERS.QUERY_SETTINGS = function(self) -- TS 130/_147 (K9)
 	self:refresh()
 	self:call("refresh_ui")
 end
--- Presets and their schedule arrive at G4 (design 6.2); nothing is sent for them now.
-for _, name in ipairs({ "SET_PRESET", "SET_PRESETS", "SET_EVENT", "SET_EVENTS", "PRESET_ADD", "PRESET_DELETE",
+-- Presets and their schedule arrive at G4 (design 6.2); nothing is applied for them now.
+for _, name in ipairs({ "SET_PRESET", "SET_EVENT", "SET_EVENTS", "PRESET_ADD", "PRESET_DELETE",
 	"PRESET_MODIFY", "PRESET_RENAME", "PRESET_EVENT_ADD", "PRESET_EVENT_DELETE", "PRESET_EVENT_MODIFY" }) do
 	HANDLERS[name] = function(self) self:say("debug", "%s: presets are not offered in this build", name) end
+end
+-- The list the proxy holds (TS 130/_187), named in the log: how many presets and their names (#83).
+HANDLERS.SET_PRESETS = function(self, params)
+	local xml = type(params) == "table" and tostring(params.XML or "") or ""
+	local names = {}
+	for attrs in xml:gmatch("<preset%s([^>]*)>") do -- OS 3.4.2 sends no preset_id (measured, #83)
+		local name = (" " .. attrs):match('%sname="([^"]*)"') or "?"
+		names[#names + 1] = name:sub(1, 40)
+		if #names >= 20 then break end
+	end
+	self:say("info", "SET_PRESETS: %d preset(s) [%s]; presets are not applied in this build", #names,
+		table.concat(names, ", "))
+	self:say("debug", "SET_PRESETS XML (%d bytes): %s", #xml, xml:sub(1, 600))
 end
 proxy.HANDLED = HANDLERS
 

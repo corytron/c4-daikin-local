@@ -23,6 +23,7 @@ is no release yet.
 - Found Thermostats now fills by itself on a controller. The thermostat answers the search only as a broadcast to the mDNS port, which the first build's network connection could not hear; the driver now listens on that port and ignores the other devices' traffic there. Connection Status says how many thermostats were found, and Debug Mode and the status rows are at the top of the Properties page (#67).
 - The fan can be set from Control4 (Auto, On, Circulate). The change is written to the thermostat by itself, without touching the setpoints or the mode. The Control4 app shows the choice at once; if the change cannot be written or the thermostat does not take it, the app goes back to the thermostat's fan (#70, #73).
 - A mode picked in the Control4 app shows at once, as a fan choice does; if the thermostat does not take it, the app goes back to the thermostat's mode (#75).
+- The log names the presets Control4 holds for the thermostat each time it sends them. Presets are not used yet (#83).
 
 ### Known limits
 
