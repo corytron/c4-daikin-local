@@ -323,6 +323,12 @@ function OnPropertyChanged(name)
 		dispatch.property_changed(name, value)
 	end
 	to_app("property_changed", name, value)
+	-- #96: a slot that starts being used, or reads its source in another scale, asks its source once (SG14).
+	local _, field = slots_mod.parse_name(name)
+	if n and (field == "Weight" or field == "Scale") then
+		slots:forget(n)
+		ask_sensor(n)
+	end
 end
 
 function ExecuteCommand(command, params)
