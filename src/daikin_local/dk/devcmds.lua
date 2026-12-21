@@ -271,6 +271,41 @@ function M.property_attribs(params)
 	say("property %q = %q", name, tostring(Properties and Properties[name]))
 end
 
+-- Dev Proxy Map (#100): how a proxy device id leads to its protocol device. Reads only.
+--   tools/devctl.py run "Dev Proxy Map" ID=<proxy id>
+function M.proxy_map(params)
+	local id = tonumber(params and params.ID)
+	if not id then say("Dev Proxy Map: give ID") return end
+	local function show(what, fn)
+		local ok, r = pcall(fn)
+		if type(r) == "table" then
+			local parts = {}
+			for k, v in pairs(r) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+			r = "{" .. table.concat(parts, ",") .. "}"
+		end
+		say("%s -> %s %s", what, ok and "ok" or "raised", tostring(r))
+	end
+	for _, b in ipairs({ 5001, 1 }) do
+		show("GetBoundProviderDevice(" .. id .. "," .. b .. ")", function() return C4:GetBoundProviderDevice(id, b) end)
+		show("GetBoundConsumerDevices(" .. id .. "," .. b .. ")", function() return C4:GetBoundConsumerDevices(id, b) end)
+		show("GetBoundConsumerDevices(" .. (id - 1) .. "," .. b .. ")",
+			function() return C4:GetBoundConsumerDevices(id - 1, b) end)
+	end
+	local ok, devices = pcall(C4.GetDevices, C4, {})
+	if ok and type(devices) == "table" then
+		for _, d in ipairs({ id, id - 1 }) do
+			local info = devices[d] or devices[tostring(d)]
+			if type(info) == "table" then
+				local parts = {}
+				for k, v in pairs(info) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+				table.sort(parts)
+				say("GetDevices[%d]: %s", d, table.concat(parts, " "))
+			end
+		end
+	end
+	show("GetProxyDevicesById(" .. (id - 1) .. ")", function() return C4:GetProxyDevicesById(id - 1) end)
+end
+
 M.commands = {
 	Dev_Probe_Mdns = M.probe,
 	Dev_Presets = M.presets,
@@ -279,6 +314,7 @@ M.commands = {
 	Dev_Find_Device = M.find_device,
 	Dev_Find_Driver = M.find_driver,
 	Dev_Property_Attribs = M.property_attribs,
+	Dev_Proxy_Map = M.proxy_map,
 }
 
 return M

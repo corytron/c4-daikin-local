@@ -436,10 +436,23 @@ local function sensor_vars(id)
 	return tv, ov
 end
 
+-- The picker gives the sensor's proxy (uibutton.c4i), not the driver that holds TEMPERATURE: the proxy's binding
+-- 5001 leads to it (GetBoundProviderDevice(proxy, 5001), measured on OS 3.4.2, #100). An id that holds the
+-- variable itself is kept as it is.
+local function sensor_device(id)
+	if sensor_vars(id) then return id end
+	local ok, provider = pcall(C4.GetBoundProviderDevice, C4, id, 5001)
+	if ok and type(provider) == "table" then provider = next(provider) end
+	provider = ok and tonumber(provider) or 0
+	if provider > 0 and sensor_vars(provider) then return provider end
+	return id
+end
+
 -- Room Sensors (D35, #100): the sensors ticked take a slot each and keep it; one unticked gives its slot back. The
 -- slot properties are written as a dealer would (UpdateProperty, then the same path as OnPropertyChanged).
 apply_room_sensors = function()
-	local ids = setup.parse_ids(Properties[setup.ROOMS_PROPERTY])
+	local ids = {}
+	for _, id in ipairs(setup.parse_ids(Properties[setup.ROOMS_PROPERTY])) do ids[#ids + 1] = sensor_device(id) end
 	local prev = setup.parse_ids(select(2, pcall(C4.PersistGetValue, C4, "room_sensors")))
 	local now = {}
 	for n = 1, slots_mod.COUNT do

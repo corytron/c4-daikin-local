@@ -363,7 +363,13 @@ describe("driver", function()
 			assert.equal(1, c4.property_attribs["Offset Clamp (cC)"])
 			assert.equal(1, c4.property_attribs["Room Sensor 1"])
 			assert.equal(0, c4.property_attribs["Room Sensors"])
-			env.Properties["Room Sensors"] = "9071,9072"
+			-- The picker gives each sensor's proxy; its binding 5001 leads to the sensor driver (#100).
+			fake.project.devices[9081] = { name = "Room 9071", room_id = 7, c4i = "uibutton.c4i", variables = {} }
+			c4.GetBoundProviderDevice = function(_, dev, binding)
+				if dev == 9081 and binding == 5001 then return 9071 end
+				return 0
+			end
+			env.Properties["Room Sensors"] = "9081,9072"
 			fake.as(env, env.OnPropertyChanged, "Room Sensors")
 			assert.equal("9071", env.Properties["Slot 1 Device"])
 			assert.equal("1001", env.Properties["Slot 1 Variable"])
