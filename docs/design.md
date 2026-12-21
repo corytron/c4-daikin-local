@@ -50,6 +50,7 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D28 | **Driver first.** The full driver is built now on the rules as this contract proposes them (D25), in the order of #40. Further simulation runs, the design study (§8, #3), the traces still open in #15 and the probe items the driver does not need wait until a working driver runs in the house beside the stock driver (D20). The sensors are ecobee sensors added in Composer through the ecobee driver; the sensor manager's starting values are tuned for how those report once #4 has measured it. The gates keep their content; G1's review happens on the running driver | decided (owner, 2026-12-19) |
 | D29 | **The simulation is the GPU model alone.** The scalar reference model that the GPU model was checked against, event for event, through eleven runs (comfortsim-model §8) is retired: no more parity runs, and the Lua engine and sensor manager are checked against traces the GPU model records. The readable per-trial timeline came from the reference and goes with it. The ecobee sensors are not in the house project yet; the owner adds them before the test phase, and the sensor code is built without waiting for #4 | decided (owner, 2026-12-19) |
 | D30 | **Finer steps.** On a Fahrenheit display the driver moves the thermostat's setpoints in the tenths of a degree C the thermostat holds (about 0.2 °F), not only in whole °F: the `fine` grid of §4.1, the start value of the `steps` property (§4.2; `whole` keeps the whole-°F grid). The wall and Control4 still show and count whole degrees, so a setpoint the driver moved can sit between two of them and the wall shows it rounded (P21). The GPU model has no such grid yet: the engine's fine grid is built from §4.1 with hand-written specs, and the model gains it when simulation work resumes (D28) (#45) | decided (owner, 2026-12-19) |
+| D31 | **Default hold: Until Next.** A change at the wall, a Navigator setpoint or a preset run by hand holds until the next scheduled event, which then applies; the hold property can still be set to Permanent or Off (§6.2, K21; Q11) (#85) | decided (owner, 2026-12-20) |
 
 ## 1. Gates (D3)
 
@@ -480,7 +481,7 @@ The proxy facts are read from Snap One's thermostat proxy guide in the local ref
 - **Who runs the schedule** (K3): Director's preset scheduler decides when; the driver receives the event, applies that preset's targets and confirms it. The driver stores nothing per preset: targets, sensor set and occupancy behaviour live in the preset's own fields (K22, K24).
 - **Replay** (K20, §4.7 E11): the proxy sends the event in force again every time the driver reports itself connected, and at Director start. Applied blindly, that erases a held wall change after any reconnect. So the driver persists the last occurrence it applied (preset, the event's day and time, the date) and keeps the last event list: the same occurrence is confirmed without touching a target; a new one, one missed while Director was down included, is applied. C5 checks the replay on the owner's OS.
 - **Connected** is reported only on a real change: false from load until the first good poll (K10), false after three failed polls, true after one good poll (K33).
-- **Hold** (K21): Off, Until Next, Permanent. A wall change, a Navigator setpoint or a preset run by hand sets the default hold, a property (start Until Next; Q11). The next scheduled event ends Until Next and is applied; under Permanent it is recorded and not applied. Hold off clears the override and applies the event in force.
+- **Hold** (K21): Off, Until Next, Permanent. A wall change, a Navigator setpoint or a preset run by hand sets the default hold, a property that starts at Until Next (D31). The next scheduled event ends Until Next and is applied; under Permanent it is recorded and not applied. Hold off clears the override and applies the event in force.
 - **A preset's sensor set** (K2, K23; C6): a preset field is one choice from a list the driver defines, and a multi-select field is not documented. So a preset names one of `all` and `set1` to `set4` (values fixed for good, labels from properties) and each slot says which sets it is in. A second list field picks D16's occupancy behaviour. A missing or unknown value means `all`.
 - **Presets edited** (K22): the active preset edited with no hold applies its new targets; renamed, the new name is shown; deleted, no preset is shown and the targets stay.
 - **Scales** (K24, K25, K26): the proxy's scale follows the polled `tempUnits`; values are read in the proxy's scale and converted to cC (whole °F there and back is exact); the integer setpoint notification is never used, because it loses half degrees.
@@ -553,7 +554,7 @@ Rule from the sibling drivers: the simulation follows the driver. A pull request
 | Q8 | Composer and OS targets (assumed: those of the Hue driver) | G1 |
 | Q9 | What else may write to the thermostat (Daikin app, its schedule, Away and geofencing, demand response, voice, the stock driver)? P19 is the inventory | G3 |
 | Q10 | The driver's name in Composer: answered, D22. Whether it gets a brand of its own stays open | G2 |
-| Q11 | The default hold after a change at the wall or in Navigator: until the next scheduled event, or permanent (§6.2)? | G4 |
+| Q11 | The default hold after a change at the wall or in Navigator: answered, D31 (Until Next) | G4 |
 | Q12 | The proposed decisions of §11 (D25), above all the starting values and which offered exclusions start on | G1 |
 
 (Q1 of the handoff is answered in §2.1: the Local API is on. Q2 is the probe, §2.)
@@ -632,7 +633,7 @@ K1 to K6 are §6's own items.
 | K18 | The stock cloud driver alongside (D20) | O | §7 |
 | K19 | Which schedule | A | §6.1 |
 | K20 | The current event replayed on connect | A | §6.2, §4.7 E11 |
-| K21 | Hold and the manual override | O (Q11) | §6.2 |
+| K21 | Hold and the manual override | O (D31) | §6.2 |
 | K22 | Presets edited, renamed, deleted while active | A | §6.2 |
 | K23 | A sensor set in a preset | O | §6.2 |
 | K24 | Preset setpoints in both scales | A | §6.2 |
