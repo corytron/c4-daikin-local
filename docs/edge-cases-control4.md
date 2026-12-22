@@ -87,7 +87,7 @@ Ev: a preset may carry `_f`, `_c` or both; the proxy fills the missing side from
 **K25 Fahrenheit outside, Celsius inside.** **A** · CPU table test.
 Ev: `SET_SETPOINT_HEAT`/`_COOL` reach the driver with both `FAHRENHEIT` and `CELSIUS` as decimal strings and `SETPOINT` as an integer in the current scale; the proxy clamps to its limits first; setpoint notifications take a value and its scale (TS 130/_200, _190; TS 120/_140, _70). Contract: §4.1 silent on which parameter. Risk: 72 °F read as 22.2 °C and shown back as 71.9 or 72.1 (I9 jitter). Do: read the parameter of the proxy's scale; whole °F to cC and back is exact at 1 °F; notify in the proxy's scale, rounded to its resolution; never use `SETPOINT` (an integer loses 0.5 °C).
 
-**K26 A scale change.** **F** at Control4, **A** at the wall.
+**K26 A scale change.** **F** at Control4, **A** at the wall. Since D36 (#116) Navigator has its own scale, picked in the Extras; the proxy's own scale control stays off and the thermostat's units are never written.
 Ev: `can_change_scale` lets Navigator and Composer change the hardware's scale through `SET_SCALE`; its default reads true in TS 120/_90 and false in TS 125/_15-CAN_CHANGE_SCALE. Contract: D21 (`tempUnits` is a documented key but not approved). Do: declare `can_change_scale` false explicitly; the proxy's scale follows the polled `tempUnits` with `SCALE_CHANGED`, the resolutions and the preset template re-sent. A wall change of units is the Daikin document's row.
 
 **K27 Limits and resolution.** **A** · Sim (limits, grid: exist).

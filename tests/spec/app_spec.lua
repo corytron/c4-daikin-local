@@ -269,6 +269,17 @@ describe("dk.app", function()
 			{ unpack(w.ui.rooms[1], 1, 4) })
 	end)
 
+	it("shows the Extras rows in Navigator's own scale, Composer's in the thermostat's (D36, #116)", function()
+		local w, core = running(nil, ONE_SLOT)
+		core:sensor_report(1, 70, "F")
+		w.advance(31)
+		core:show_units(1)
+		assert.equal("avg=21.1 °C", w.ui.rooms[#w.ui.rooms][1])
+		assert.matches("°F$", w.props["Average"])
+		core:show_units(nil) -- back to the thermostat's
+		assert.equal("avg=70.0 °F", w.ui.rooms[#w.ui.rooms][1])
+	end)
+
 	it("sends the Setpoints rows: the offset applied and what the thermostat itself shows (#114)", function()
 		local w, core = running(nil, ONE_SLOT)
 		local function row(key)

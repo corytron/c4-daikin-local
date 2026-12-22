@@ -35,6 +35,7 @@ is no release yet.
 - The thermostat can now be a room's thermostat in Composer (a room's Temperature and Temperature Control connections; #112).
 - Editing the preset that is selected applies its new heat and cool targets at once, also while a hold is on; before, a hold (which picking a preset in the app always sets) kept the old targets (#110).
 - The thermostat's Extras page in the app has a Setpoints section under Rooms: the offset the driver is applying, and the heat and cool setpoints the thermostat itself shows. With room sensors on, those are higher or lower than the targets on the main screen (#114).
+- The Extras page has a Units choice, Fahrenheit or Celsius, for what the app shows. The thermostat keeps its own units, and Composer's properties stay in them. Until you pick one, the app follows the thermostat (#116).
 
 ### Known limits
 

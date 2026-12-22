@@ -422,7 +422,7 @@ end
 -- The Rooms rows for the Extras (D34): "key=text", the average first, each slot in use, then the thermostat; then
 -- the Setpoints rows (#114): the offset applied ("none" at 0) and the setpoints the thermostat itself shows.
 local function rooms(app, p, poll)
-	local units, tstat = poll and poll.units or 0, poll and poll.tstat
+	local units, tstat = app.nav_units or (poll and poll.units) or 0, poll and poll.tstat -- Navigator's scale (D36)
 	local out = { "avg=" .. (app.tavg and status.deg(app.tavg, units) or "none: the thermostat runs on its own reading") }
 	for j = 1, 8 do
 		if app.weights[j] ~= nil then

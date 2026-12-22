@@ -3,6 +3,10 @@ package.path = "src/daikin_local/?.lua;" .. package.path
 
 local proxy = require("dk.proxy")
 
+local DISPLAY_F = '<section label="Display"><object type="list" id="units" label="Units" command="DK_SET_UNITS"'
+	.. ' value="Fahrenheit"><list maxselections="1" minselections="1"><item text="Fahrenheit" value="Fahrenheit"/>'
+	.. '<item text="Celsius" value="Celsius"/></list></object></section>'
+
 -- A proxy object with a recorder for what it sends and a fake core recording what it is told.
 local function harness()
 	local sent, calls, logs = {}, {}, {}
@@ -507,8 +511,9 @@ describe("presets (design 6.2, #88)", function()
 	local function fixture(opts)
 		opts = opts or {}
 		local sent, calls, logs, device = {}, {}, {}, {}
-		local store = { preset = opts.saved, hold = opts.hold, occurrence = opts.occurrence, weights = opts.weights }
-		local weights = {}
+		local store = { preset = opts.saved, hold = opts.hold, occurrence = opts.occurrence, weights = opts.weights,
+			scale = opts.scale }
+		local weights, told = {}, {}
 		local clock = { t = opts.t or os.time({ year = 2026, month = 12, day = 21, hour = 7, min = 0, sec = 0 }) }
 		local p
 		p = proxy.new({
@@ -520,6 +525,7 @@ describe("presets (design 6.2, #88)", function()
 			default_hold = function() return opts.default_hold end,
 			sources = opts.sources,
 			weights = function(w, name) weights[#weights + 1] = { w, name } end,
+			show_units = function(u) told[#told + 1] = u == nil and "follow" or u end,
 		})
 		-- What dk.app does: the new targets come back at once, the override with them (cleared by the schedule).
 		local core = { heat = 2060, cool = 2500, refuse = false, override = false }
@@ -544,7 +550,7 @@ describe("presets (design 6.2, #88)", function()
 		p.ui.limits(1000, 3000, 1220, 3220) -- 50 to 86 °F, 54 to 90 °F (design 2.1)
 		if not opts.no_targets then p.ui.setpoints(core.heat, core.cool) end
 		local f = { p = p, sent = sent, calls = calls, logs = logs, device = device, store = store, core = core,
-			clock = clock, weights = weights }
+			clock = clock, weights = weights, told = told }
 		-- A change at the wall, as the core reports it: new targets and the manual override on.
 		function f.wall(heat, cool)
 			core.heat, core.cool, core.override = heat, cool, true
@@ -885,7 +891,7 @@ describe("presets (design 6.2, #88)", function()
 			.. '<object type="text" id="room_avg" label="Average" value="68.6 °F"/>'
 			.. '<object type="text" id="room_1" label="Bed &amp; Bath" value="69.0 °F"/>'
 			.. '<object type="text" id="room_t" label="Thermostat" value="68.2 °F"/>'
-			.. "</section></extra></extras_setup>", f.named("EXTRAS_SETUP_CHANGED")[1].XML)
+			.. "</section>" .. DISPLAY_F .. "</extra></extras_setup>", f.named("EXTRAS_SETUP_CHANGED")[1].XML)
 		assert.same({}, f.named("EXTRAS_STATE_CHANGED"))
 		f.clear()
 		f.p.ui.rooms({ "avg=68.6 °F", "1=69.0 °F", "t=68.2 °F" }) -- nothing changed: nothing sent
@@ -893,7 +899,7 @@ describe("presets (design 6.2, #88)", function()
 		assert.same({}, f.named("EXTRAS_SETUP_CHANGED"))
 		assert.equal('<extras_state><extra><object id="room_avg" value="68.6 °F"/>'
 			.. '<object id="room_1" value="69.0 °F, not in Sleep"/><object id="room_t" value="68.2 °F"/>'
-			.. "</extra></extras_state>", f.named("EXTRAS_STATE_CHANGED")[1].XML)
+			.. '<object id="units" value="Fahrenheit"/></extra></extras_state>', f.named("EXTRAS_STATE_CHANGED")[1].XML)
 		-- A source gone: the setup again; a refresh sends it all again.
 		srcs[2] = nil
 		f.clear()
@@ -917,13 +923,56 @@ describe("presets (design 6.2, #88)", function()
 			.. '<object type="text" id="sp_offset" label="Offset" value="+2.5 °F"/>'
 			.. '<object type="text" id="sp_heat" label="Thermostat heat" value="70.5 °F"/>'
 			.. '<object type="text" id="sp_cool" label="Thermostat cool" value="78.4 °F"/>'
-			.. "</section></extra></extras_setup>", f.named("EXTRAS_SETUP_CHANGED")[1].XML)
+			.. "</section>" .. DISPLAY_F .. "</extra></extras_setup>", f.named("EXTRAS_SETUP_CHANGED")[1].XML)
 		f.clear()
 		f.p.ui.rooms({ "avg=68.0 °F", "t=70.5 °F", "off=none", "heat=68.0 °F", "cool=75.9 °F" }) -- values only
 		assert.same({}, f.named("EXTRAS_SETUP_CHANGED"))
 		assert.equal('<extras_state><extra><object id="room_avg" value="68.0 °F"/><object id="room_t" value="70.5 °F"/>'
 			.. '<object id="sp_offset" value="none"/><object id="sp_heat" value="68.0 °F"/>'
-			.. '<object id="sp_cool" value="75.9 °F"/></extra></extras_state>', f.named("EXTRAS_STATE_CHANGED")[1].XML)
+			.. '<object id="sp_cool" value="75.9 °F"/><object id="units" value="Fahrenheit"/></extra></extras_state>',
+			f.named("EXTRAS_STATE_CHANGED")[1].XML)
+	end)
+
+	-- Navigator's own scale (D36, #116): the thermostat keeps its units; nothing is written to it.
+	it("switches Navigator to Celsius from the Extras, keeps the pick, and leaves the thermostat alone", function()
+		local srcs = { { key = "t", label = "Thermostat weight", name = "Thermostat" } }
+		local f = fixture({ sources = function() return srcs end }) -- the thermostat in °F, targets 2060 / 2500
+		f.p.ui.rooms({ "avg=68.0 °F", "t=70.5 °F" })
+		assert.same({ "follow" }, f.told) -- nothing picked yet: the thermostat's units
+		f.clear()
+		f.p:received("DK_SET_UNITS", { value = "Celsius" })
+		assert.equal("CELSIUS", f.last("SCALE_CHANGED", "SCALE"))
+		assert.equal("20.5", f.last("HEAT_SETPOINT_CHANGED", "SETPOINT")) -- 2060 on the 0.5 °C grid
+		assert.equal("25", f.last("COOL_SETPOINT_CHANGED", "SETPOINT"))
+		assert.equal("C", f.store.scale)
+		assert.same({ "follow", 1 }, f.told) -- the core's rows follow
+		assert.matches('id="units" value="Celsius"', f.last("EXTRAS_STATE_CHANGED", "XML"))
+		assert.same({}, f.calls) -- no write to the thermostat: nothing reaches the core's targets
+		-- A setpoint from Navigator is read in Celsius now.
+		f.p:received("SET_SETPOINT_HEAT", { FAHRENHEIT = "70.7", CELSIUS = "21.5" })
+		assert.same({ "user_target", 2150, nil }, f.calls[1])
+		-- The thermostat's units moving changes nothing Navigator shows while the pick stands.
+		f.clear()
+		f.p.ui.units(1)
+		f.p.ui.units(0)
+		assert.same({}, f.named("SCALE_CHANGED"))
+		-- Back to Fahrenheit, by its word or its letter.
+		f.p:received("DK_SET_UNITS", { units = "F" })
+		assert.equal("FAHRENHEIT", f.last("SCALE_CHANGED", "SCALE"))
+		assert.equal("F", f.store.scale)
+	end)
+
+	it("starts in the kept pick after a reload and refuses a word it does not know", function()
+		local f = fixture({ scale = "C" })
+		assert.same({ 1 }, f.told)
+		assert.equal("CELSIUS", f.last("SCALE_CHANGED", "SCALE"))
+		f.clear()
+		f.p:received("DK_SET_UNITS", { value = "Kelvin" })
+		assert.same({}, f.named("SCALE_CHANGED"))
+		assert.equal("C", f.store.scale)
+		local warned = false
+		for _, l in ipairs(f.logs) do if l[1] == "warn" and l[2]:find("not understood") then warned = true end end
+		assert.is_true(warned)
 	end)
 
 	-- Hold and the schedule's events (design 6.2; K20, K21, E11; D31; #90). The clock is Monday 2026-12-21 07:00.

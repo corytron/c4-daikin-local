@@ -133,6 +133,9 @@ function proxy.new(opts)
 		_time = opts.time,
 		_default_hold = opts.default_hold,
 		_sources = opts.sources,
+		_show_units = opts.show_units,
+		pick = nil,            -- Navigator's own scale, "F" or "C", or nil: the thermostat's (D36)
+		pick_loaded = false,
 		_weights = opts.weights,
 		weights_name = nil,    -- the preset whose sensor weights count: the one last applied (D33), or nil
 		weights_loaded = false,
@@ -165,6 +168,7 @@ function P:attach(app)
 	self.app = app
 	self.weights_sent = nil -- a hand-on before the core existed was lost (#98 review)
 	self:push_weights()
+	self:push_units()
 end
 
 -- Send `command` unless what it carries under `key` was the last thing sent under that key.
@@ -193,9 +197,41 @@ function P:caps(params)
 	end
 end
 
--- The proxy's scale: "F" or "C" (nil before the first poll: Fahrenheit is assumed for reading commands).
+-- Navigator's own scale (D36, #116): "F", "C", or nil to follow the thermostat's units. Kept across a reload; the
+-- thermostat is never written for it.
+function P:load_pick()
+	if self.pick_loaded then return end
+	self.pick_loaded = true
+	local store = self._store
+	if not store or type(store.get) ~= "function" then return end
+	local ok, v = pcall(store.get, "scale")
+	if ok and (v == "F" or v == "C") then self.pick = v end
+end
+
+-- The proxy's scale: "F" or "C": the pick in the Extras, else the thermostat's units (nil before the first poll:
+-- Fahrenheit is assumed for reading commands).
 function P:scale()
+	self:load_pick()
+	if self.pick then return self.pick end
 	return self.held.units == 1 and "C" or "F"
+end
+
+-- The core's Extras rows follow Navigator's scale (D36): 0, 1, or nil for the thermostat's.
+function P:push_units()
+	self:load_pick()
+	if type(self._show_units) ~= "function" then return end
+	local u = self.pick == "C" and 1 or self.pick == "F" and 0 or nil
+	local ok, err = pcall(self._show_units, u)
+	if not ok then self:say("error", "handing on Navigator's scale failed: %s", tostring(err)) end
+end
+
+-- Everything Navigator shows in a scale, sent again in the one it has now.
+function P:rescale()
+	self:send_scale()
+	self:send_setpoints()
+	self:send_temperature()
+	self:send_template()
+	self:send_extras()
 end
 
 local function scale_word(s) return s == "C" and "CELSIUS" or "FAHRENHEIT" end
@@ -408,6 +444,10 @@ local function xml_attr(text)
 	return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
 end
 
+-- Navigator's units choice (D36, #116): the command the app sends back, and the list's words by scale.
+proxy.UNITS_COMMAND = "DK_SET_UNITS"
+local UNITS_WORD = { F = "Fahrenheit", C = "Celsius" }
+
 -- The Setpoints section (#114): key from the core, object id, label.
 local SETPOINT_ROWS = {
 	{ "off", "sp_offset", "Offset" },
@@ -423,7 +463,7 @@ function P:send_extras()
 	if not rows then return end
 	local names = { avg = "Average" }
 	for _, src in ipairs(self:source_list()) do names[tostring(src.key)] = src.name or src.label end
-	local sections = { { label = "Rooms" }, { label = "Setpoints" } }
+	local sections = { { label = "Rooms" }, { label = "Setpoints" }, { label = "Display" } }
 	local function add(sec, id, label, text)
 		if text ~= nil and label then
 			sec[#sec + 1] = { id = id, label = label, value = text }
@@ -433,6 +473,8 @@ function P:send_extras()
 	for j = 1, 8 do add(sections[1], "room_" .. j, names[tostring(j)], rows[tostring(j)]) end
 	add(sections[1], "room_t", names.t, rows.t)
 	for _, r in ipairs(SETPOINT_ROWS) do add(sections[2], r[2], r[3], rows[r[1]]) end
+	add(sections[3], "units", "Units", UNITS_WORD[self:scale()])
+	sections[3][1].list = true
 	local shape, setup, state = {}, {}, {}
 	for _, sec in ipairs(sections) do
 		if #sec > 0 then
@@ -440,8 +482,15 @@ function P:send_extras()
 			setup[#setup + 1] = string.format('<section label="%s">', xml_attr(sec.label))
 			for _, o in ipairs(sec) do
 				shape[#shape + 1] = o.id .. "=" .. o.label
-				setup[#setup + 1] = string.format('<object type="text" id="%s" label="%s" value="%s"/>', o.id,
-					xml_attr(o.label), xml_attr(o.value))
+				if o.list then
+					setup[#setup + 1] = string.format('<object type="list" id="%s" label="%s" command="%s" value="%s">'
+						.. '<list maxselections="1" minselections="1"><item text="%s" value="%s"/>'
+						.. '<item text="%s" value="%s"/></list></object>', o.id, xml_attr(o.label), proxy.UNITS_COMMAND,
+						xml_attr(o.value), UNITS_WORD.F, UNITS_WORD.F, UNITS_WORD.C, UNITS_WORD.C)
+				else
+					setup[#setup + 1] = string.format('<object type="text" id="%s" label="%s" value="%s"/>', o.id,
+						xml_attr(o.label), xml_attr(o.value))
+				end
 				state[#state + 1] = string.format('<object id="%s" value="%s"/>', o.id, xml_attr(o.value))
 			end
 			setup[#setup + 1] = "</section>"
@@ -816,11 +865,9 @@ function P:make_ui()
 		u = tonumber(u)
 		if u ~= 0 and u ~= 1 then return end
 		me.held.units = u
-		me:send_scale()
-		-- What Navigator shows changes with the scale: the shown values are keyed by scale, so these resend.
-		me:send_setpoints()
-		me:send_temperature()
-		me:send_template()
+		-- What Navigator shows changes with the scale: the shown values are keyed by scale, so these resend (each
+		-- sends nothing when Navigator's own pick keeps the scale as it was).
+		me:rescale()
 	end)
 	ui.message = method(function(text)
 		me.held.message = text and tostring(text) or nil
@@ -959,6 +1006,29 @@ HANDLERS.SET_MODE_FAN = P.set_fan   -- TS 130/_181
 HANDLERS.SET_FAN_MODE = P.set_fan   -- legacy, TS 130/_178
 HANDLERS.SET_MODE_HOLD = P.hold_command -- TS 130/_182 (dk/schedule.lua)
 HANDLERS.SET_HOLD_MODE = P.hold_command -- legacy, TS 130/_178
+-- Navigator's units choice from the Extras (D36, #116): the value comes as "value" or under the object's id.
+HANDLERS[proxy.UNITS_COMMAND] = function(self, params)
+	local v = params.value or params.VALUE or params.units or params.UNITS
+	if v == nil then
+		for _, x in pairs(params) do v = x end
+	end
+	v = tostring(v or ""):lower()
+	local pick = (v:find("^c") or v == "1") and "C" or (v:find("^f") or v == "0") and "F" or nil
+	if not pick then
+		self:say("warn", "units choice %q not understood; kept %s", v, self:scale())
+		self.sent.extras_state = nil
+		self:send_extras()
+		return
+	end
+	self:load_pick()
+	self.pick = pick
+	local store = self._store
+	if store and type(store.set) == "function" then pcall(store.set, "scale", pick) end
+	self:say("info", "Navigator shows %s; the thermostat keeps its own units", UNITS_WORD[pick])
+	self:rescale()
+	self:push_units()
+end
+
 HANDLERS.SET_SCALE = function(self) -- TS 130/_189: can_change_scale is false (K26)
 	self:say("warn", "the scale follows the thermostat; SET_SCALE refused")
 	self.sent.scale = nil
