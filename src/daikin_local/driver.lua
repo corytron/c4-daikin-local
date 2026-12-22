@@ -122,6 +122,7 @@ local proxy = proxy_mod.new({
 	default_hold = function() return Properties["Default Hold"] end,
 	sources = function() return weight_sources() end,
 	weights = function(weights, name) to_app("preset_weights", weights, name) end,
+	show_units = function(u) to_app("show_units", u) end, -- Navigator's own scale for the Extras rows (D36)
 })
 
 -- This driver's own devices, never a sensor source (SG12, K31): the protocol device and its proxy.

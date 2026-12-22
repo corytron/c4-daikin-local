@@ -520,6 +520,13 @@ function M.methods(App, guarded)
 		self.src_names = type(names) == "table" and names or {} -- not source_names: that is this method
 	end)
 
+	-- Navigator's own scale (0 °F, 1 °C, nil: the thermostat's), for the Extras rows (D36, #116). Composer's
+	-- properties and the thermostat keep the thermostat's units.
+	A.show_units = guarded("show_units", function(self, u)
+		u = tonumber(u)
+		self.nav_units = (u == 0 or u == 1) and u or nil
+	end)
+
 	-- Every mDNS datagram of the network lands here, from any host, dozens a second (#67): nothing is done for it
 	-- beyond the listener's own bounded work. No clock, no render, no save: an accepted thermostat reaches the
 	-- core through on_heard and the discovery's guarded callbacks, which settle.
