@@ -1072,92 +1072,46 @@
 				<readonly>true</readonly>
 			</property>
 		</properties>
-		<!-- Composer actions (XML 30_actions/): the same names as the commands, so both reach the core alike. -->
+		<!-- Composer actions (XML 30_actions/): what Status may ask for, and the starter presets (design 6.3, #118). -->
 		<actions>
 			<action>
-				<name>Averaging On</name>
-				<command>Averaging On</command>
+				<name>Create Home, Away and Sleep Presets</name>
+				<command>Create Home, Away and Sleep Presets</command>
 				<sort_order>1</sort_order>
 				<params/>
 			</action>
 			<action>
-				<name>Averaging Off</name>
-				<command>Averaging Off</command>
+				<name>Return To My Targets</name>
+				<command>Return To My Targets</command>
 				<sort_order>2</sort_order>
 				<params/>
 			</action>
 			<action>
-				<name>Clear Manual Override</name>
-				<command>Clear Manual Override</command>
+				<name>Take Targets From Thermostat</name>
+				<command>Take Targets From Thermostat</command>
 				<sort_order>3</sort_order>
 				<params/>
 			</action>
 			<action>
-				<name>Include Sensor</name>
-				<command>Include Sensor</command>
+				<name>Take Over</name>
+				<command>Take Over</command>
 				<sort_order>4</sort_order>
-				<params>
-					<param>
-						<name>Slot</name>
-						<type>LIST</type>
-						<items>
-							<item>1</item>
-							<item>2</item>
-							<item>3</item>
-							<item>4</item>
-							<item>5</item>
-							<item>6</item>
-							<item>7</item>
-							<item>8</item>
-						</items>
-						<default>1</default>
-					</param>
-				</params>
+				<params/>
 			</action>
 			<action>
-				<name>Exclude Sensor</name>
-				<command>Exclude Sensor</command>
+				<name>Resume Offset Writes</name>
+				<command>Resume Offset Writes</command>
 				<sort_order>5</sort_order>
-				<params>
-					<param>
-						<name>Slot</name>
-						<type>LIST</type>
-						<items>
-							<item>1</item>
-							<item>2</item>
-							<item>3</item>
-							<item>4</item>
-							<item>5</item>
-							<item>6</item>
-							<item>7</item>
-							<item>8</item>
-						</items>
-						<default>1</default>
-					</param>
-				</params>
+				<params/>
 			</action>
 			<action>
-				<name>Clear Slot</name>
-				<command>Clear Slot</command>
+				<name>Accept API Version</name>
+				<command>Accept API Version</command>
 				<sort_order>6</sort_order>
-				<params>
-					<param>
-						<name>Slot</name>
-						<type>LIST</type>
-						<items>
-							<item>1</item>
-							<item>2</item>
-							<item>3</item>
-							<item>4</item>
-							<item>5</item>
-							<item>6</item>
-							<item>7</item>
-							<item>8</item>
-						</items>
-						<default>1</default>
-					</param>
-				</params>
+				<params/>
 			</action>
+			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
+				 builds (docs/dev-loop.md); development builds keep it. -->
 			<action>
 				<name>Poll Now</name>
 				<command>Poll Now</command>
@@ -1165,152 +1119,129 @@
 				<params/>
 			</action>
 			<action>
-				<name>Return To My Targets</name>
-				<command>Return To My Targets</command>
+				<name>Clear Slot</name>
+				<command>Clear Slot</command>
 				<sort_order>8</sort_order>
-				<params/>
+				<params>
+					<param>
+						<name>Slot</name>
+						<type>LIST</type>
+						<items>
+							<item>1</item>
+							<item>2</item>
+							<item>3</item>
+							<item>4</item>
+							<item>5</item>
+							<item>6</item>
+							<item>7</item>
+							<item>8</item>
+						</items>
+						<default>1</default>
+					</param>
+				</params>
 			</action>
-			<action>
-				<name>Take Targets From Thermostat</name>
-				<command>Take Targets From Thermostat</command>
-				<sort_order>9</sort_order>
-				<params/>
-			</action>
-			<action>
-				<name>Take Over</name>
-				<command>Take Over</command>
-				<sort_order>10</sort_order>
-				<params/>
-			</action>
-			<action>
-				<name>Resume Offset Writes</name>
-				<command>Resume Offset Writes</command>
-				<sort_order>11</sort_order>
-				<params/>
-			</action>
-			<action>
-				<name>Accept API Version</name>
-				<command>Accept API Version</command>
-				<sort_order>12</sort_order>
-				<params/>
-			</action>
-			<action>
-				<name>Create Home, Away and Sleep Presets</name>
-				<command>Create Home, Away and Sleep Presets</command>
-				<sort_order>13</sort_order>
-				<params/>
-			</action>
+			<!-- DEV-ONLY END -->
 		</actions>
 		<!-- Device Specific Commands for programming (XML 35_commands_xml/; design 6.3). Names and parameters are fixed forever (K48): programming refers to them. -->
 		<commands>
 			<command>
-				<name>Averaging On</name>
-				<description>Turn averaging on for NAME</description>
+				<name>Use Room Average</name>
+				<description>Run NAME on the average of its room sensors</description>
 				<sort_order>0</sort_order>
 			</command>
 			<command>
-				<name>Averaging Off</name>
-				<description>Turn averaging off for NAME</description>
+				<name>Use Thermostat Reading</name>
+				<description>Run NAME on the thermostat's own reading</description>
 				<sort_order>1</sort_order>
+			</command>
+			<command>
+				<name>Leave Out Room</name>
+				<description>Leave PARAM1 out of NAME's average</description>
+				<sort_order>2</sort_order>
+				<params>
+					<param>
+						<name>Room</name>
+						<type>DEVICE_SELECTOR</type>
+						<items>
+							<item>control4_thermostat_ecobee_sensor.c4z</item>
+						</items>
+					</param>
+				</params>
+			</command>
+			<command>
+				<name>Count Room</name>
+				<description>Count PARAM1 in NAME's average again</description>
+				<sort_order>3</sort_order>
+				<params>
+					<param>
+						<name>Room</name>
+						<type>DEVICE_SELECTOR</type>
+						<items>
+							<item>control4_thermostat_ecobee_sensor.c4z</item>
+						</items>
+					</param>
+				</params>
 			</command>
 			<command>
 				<name>Clear Manual Override</name>
 				<description>Clear the manual override of NAME</description>
-				<sort_order>2</sort_order>
-			</command>
-			<command>
-				<name>Include Sensor</name>
-				<description>Include sensor slot PARAM1 in NAME's average</description>
-				<sort_order>3</sort_order>
-				<params>
-					<param>
-						<name>Slot</name>
-						<type>LIST</type>
-						<items>
-							<item>1</item>
-							<item>2</item>
-							<item>3</item>
-							<item>4</item>
-							<item>5</item>
-							<item>6</item>
-							<item>7</item>
-							<item>8</item>
-						</items>
-					</param>
-				</params>
-			</command>
-			<command>
-				<name>Exclude Sensor</name>
-				<description>Exclude sensor slot PARAM1 from NAME's average</description>
 				<sort_order>4</sort_order>
-				<params>
-					<param>
-						<name>Slot</name>
-						<type>LIST</type>
-						<items>
-							<item>1</item>
-							<item>2</item>
-							<item>3</item>
-							<item>4</item>
-							<item>5</item>
-							<item>6</item>
-							<item>7</item>
-							<item>8</item>
-						</items>
-					</param>
-				</params>
-			</command>
-			<command>
-				<name>Clear Slot</name>
-				<description>Clear sensor slot PARAM1 of NAME</description>
-				<sort_order>5</sort_order>
-				<params>
-					<param>
-						<name>Slot</name>
-						<type>LIST</type>
-						<items>
-							<item>1</item>
-							<item>2</item>
-							<item>3</item>
-							<item>4</item>
-							<item>5</item>
-							<item>6</item>
-							<item>7</item>
-							<item>8</item>
-						</items>
-					</param>
-				</params>
-			</command>
-			<command>
-				<name>Poll Now</name>
-				<description>Read NAME now</description>
-				<sort_order>6</sort_order>
 			</command>
 			<command>
 				<name>Return To My Targets</name>
 				<description>Return NAME to the targets, without an offset</description>
-				<sort_order>7</sort_order>
+				<sort_order>5</sort_order>
 			</command>
 			<command>
 				<name>Take Targets From Thermostat</name>
 				<description>Take NAME's targets from the thermostat</description>
-				<sort_order>8</sort_order>
+				<sort_order>6</sort_order>
 			</command>
 			<command>
 				<name>Take Over</name>
 				<description>Let NAME control a thermostat another device also holds</description>
-				<sort_order>9</sort_order>
+				<sort_order>7</sort_order>
 			</command>
 			<command>
 				<name>Resume Offset Writes</name>
 				<description>Resume NAME's offset writes</description>
-				<sort_order>10</sort_order>
+				<sort_order>8</sort_order>
 			</command>
 			<command>
 				<name>Accept API Version</name>
 				<description>Accept the thermostat's API version for NAME</description>
-				<sort_order>11</sort_order>
+				<sort_order>9</sort_order>
 			</command>
+			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
+				 builds (docs/dev-loop.md); development builds keep it. -->
+			<command>
+				<name>Poll Now</name>
+				<description>Read NAME now</description>
+				<sort_order>10</sort_order>
+			</command>
+			<command>
+				<name>Clear Slot</name>
+				<description>Clear sensor slot PARAM1 of NAME</description>
+				<sort_order>11</sort_order>
+				<params>
+					<param>
+						<name>Slot</name>
+						<type>LIST</type>
+						<items>
+							<item>1</item>
+							<item>2</item>
+							<item>3</item>
+							<item>4</item>
+							<item>5</item>
+							<item>6</item>
+							<item>7</item>
+							<item>8</item>
+						</items>
+						<default>1</default>
+					</param>
+				</params>
+			</command>
+			<!-- DEV-ONLY END -->
 		</commands>
 	</config>
 	<!-- thermostatV2 on 5001 (design 6.1, K1; XML 50_connections_xml/_15-id.md). -->

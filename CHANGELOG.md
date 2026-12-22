@@ -36,6 +36,7 @@ is no release yet.
 - Editing the preset that is selected applies its new heat and cool targets at once, also while a hold is on; before, a hold (which picking a preset in the app always sets) kept the old targets (#110).
 - The thermostat's Extras page in the app has a Setpoints section under Rooms: the offset the driver is applying, and the heat and cool setpoints the thermostat itself shows. With room sensors on, those are higher or lower than the targets on the main screen (#114).
 - The Extras page has a Units choice, Fahrenheit or Celsius, for what the app shows. The thermostat keeps its own units, and Composer's properties stay in them. Until you pick one, the app follows the thermostat (#116).
+- Programming picks a room by its sensor's name instead of a slot number: Leave Out Room and Count Room (before: Exclude Sensor and Include Sensor). Averaging On and Off are now Use Room Average and Use Thermostat Reading. The Actions tab holds only what Status may ask for, and the starter presets (#118).
 
 ### Known limits
 

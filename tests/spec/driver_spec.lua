@@ -397,6 +397,28 @@ describe("driver", function()
 			assert.equal(0, c4.property_attribs["Offset Clamp (cC)"])
 		end)
 
+		it("leaves a room out and counts it again by its sensor, not a slot number (D35, #118)", function()
+			local env, c4 = start("release")
+			for id in pairs({ [9071] = 1, [9072] = 1 }) do
+				fake.project.devices[id] = { name = "Room " .. id, room_id = 7, c4i = "control4_thermostat_ecobee_sensor.c4z",
+					variables = { [1001] = "70", [1002] = "0" }, variable_names = { [1001] = "TEMPERATURE", [1002] = "OCCUPANCY" } }
+			end
+			fake.project.devices[9082] = { name = "Room 9072", room_id = 7, c4i = "uibutton.c4i", variables = {} }
+			c4.GetBoundProviderDevice = function(_, dev, binding)
+				if dev == 9082 and binding == 5001 then return 9072 end
+				return 0
+			end
+			env.Properties["Room Sensors"] = "9071,9082"
+			fake.as(env, env.OnPropertyChanged, "Room Sensors")
+			fake.as(env, env.ExecuteCommand, "Leave Out Room", { Room = "9082" }) -- the picker's proxy id
+			fake.as(env, env.ExecuteCommand, "Count Room", { Room = "9071" })
+			fake.as(env, env.ExecuteCommand, "Leave Out Room", { Room = "9099" }) -- not one of the Room Sensors
+			fake.as(env, env.ExecuteCommand, "Count Room", {}) -- none picked
+			fake.as(env, env.ExecuteCommand, "Use Thermostat Reading", {})
+			assert.same({ { "Exclude Sensor", { Slot = "2" } }, { "Include Sensor", { Slot = "1" } },
+				{ "Averaging Off", {} } }, core.named("command"))
+		end)
+
 		it("keeps Count the Thermostat and Thermostat Weight in step (D35)", function()
 			local env = start("release")
 			env.Properties["Count the Thermostat"] = "Yes"

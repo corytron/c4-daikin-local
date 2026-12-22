@@ -72,11 +72,31 @@ describe("driver.xml against the surface manifest (K48)", function()
 			actions[#actions + 1] = body:match("<name>(.-)</name>")
 			assert.equal(body:match("<name>(.-)</name>"), body:match("<command>(.-)</command>"))
 		end
-		assert.same(surface.COMMANDS, commands)
-		local want = {}
-		for _, name in ipairs(surface.COMMANDS) do want[#want + 1] = name end
-		for _, name in ipairs(surface.PROXY_ACTIONS) do want[#want + 1] = name end
-		assert.same(want, actions)
+		assert.same(surface.PROGRAMMING, commands)
+		assert.same(surface.ACTIONS, actions)
+	end)
+
+	-- D35, #118: what a release strips is exactly DEV_ONLY; every name offered leads to a command the core has.
+	it("keeps the development commands between DEV-ONLY markers and maps every name to a core command", function()
+		local release = xml:gsub("<!%-%- DEV%-ONLY BEGIN.-<!%-%- DEV%-ONLY END %-%->", "")
+		for _, kind in ipairs({ { "commands", surface.PROGRAMMING }, { "actions", surface.ACTIONS } }) do
+			local body = release:match("<" .. kind[1] .. ">(.-)</" .. kind[1] .. ">")
+			for _, name in ipairs(kind[2]) do
+				local there = body:find("<name>" .. name .. "</name>", 1, true) ~= nil
+				assert.equal(not surface.DEV_ONLY[name], there, kind[1] .. ": " .. name)
+			end
+		end
+		local core = {}
+		for _, name in ipairs(surface.COMMANDS) do core[name] = true end
+		for _, name in ipairs(surface.PROXY_ACTIONS) do core[name] = true end
+		for _, name in ipairs(surface.PROGRAMMING) do
+			assert.is_true(core[surface.PROGRAM_NAMES[name] or surface.ROOM_COMMANDS[name] or name], name)
+		end
+		for name in pairs(surface.ROOM_COMMANDS) do -- the same device picker as Room Sensors
+			local body = block("commands"):match("<name>" .. name .. "</name>(.-)</command>")
+			assert.truthy(body:find("<type>DEVICE_SELECTOR</type>", 1, true))
+			assert.truthy(body:find("<item>control4_thermostat_ecobee_sensor.c4z</item>", 1, true))
+		end
 	end)
 
 	it("lists the variables in the same order with the same ids and types", function()

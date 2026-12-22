@@ -194,9 +194,10 @@ end
 -- The Properties page (D35, #100; dk/setup.lua): a release shows what a dealer decides, the rest with Advanced
 -- Settings Shown; a dev build shows all. SetPropertyAttribs is never called in OnDriverInit (API 24/_4).
 local used_slots = {}
+local page_kind = build_kind -- which page shows; Dev Page (dk/devcmds.lua) can show a release's in a dev build
 local function apply_visibility()
 	if not late_init_done then return end
-	for _, row in ipairs(setup.visibility(build_kind, Properties[setup.ADVANCED_PROPERTY],
+	for _, row in ipairs(setup.visibility(page_kind, Properties[setup.ADVANCED_PROPERTY],
 		function(n) return used_slots[n] == true end)) do
 		pcall(C4.SetPropertyAttribs, C4, row[1], row[2] and 1 or 0)
 	end
@@ -229,21 +230,22 @@ local function slot_bound(n, bound, other)
 	sources_changed()
 end
 
+-- The device slot n reads: the one bound to its input, else its Slot N Device; nil when it has none.
+local function slot_device(n)
+	if not slots:is_bound(n) then return tonumber((slots:source(n))) end
+	local me = select(2, pcall(C4.GetDeviceID, C4))
+	local ok, provider = pcall(C4.GetBoundProviderDevice, C4, me, slots_mod.binding_of_slot(n))
+	if ok and type(provider) == "table" then provider = next(provider) end
+	return ok and tonumber(provider) or nil
+end
+
 -- The sources a preset weighs (D33, #98): the thermostat, always, and each slot with a source and a Weight other
 -- than Not Used, labelled with its source's device name (API 32_serial_network_device/_6), else "Slot N".
 weight_sources = function()
 	local list = { { key = "t", label = "Thermostat weight", name = "Thermostat" } }
-	local me = select(2, pcall(C4.GetDeviceID, C4))
 	for n = 1, slots_mod.COUNT do
 		local w = Properties[string.format("Slot %d Weight", n)]
-		local dev
-		if slots:is_bound(n) then
-			local ok, provider = pcall(C4.GetBoundProviderDevice, C4, me, slots_mod.binding_of_slot(n))
-			if ok and type(provider) == "table" then provider = next(provider) end
-			dev = ok and tonumber(provider) or nil
-		else
-			dev = slots:source(n)
-		end
+		local dev = slot_device(n)
 		if tonumber(w) and dev and dev > 0 then
 			local ok, name = pcall(C4.GetDeviceDisplayName, C4, dev)
 			name = ok and type(name) == "string" and name ~= "" and name or string.format("Slot %d", n)
@@ -279,6 +281,9 @@ for _, name in ipairs(surface.PROXY_ACTIONS) do
 	local key = (name:gsub("%s+", "_"))
 	dispatch.actions[key] = function() proxy:create_presets() end
 	dispatch.commands[key] = dispatch.actions[key] -- as the commands above; the dev loop runs actions this way
+end
+for alias, name in pairs(surface.PROGRAM_NAMES) do
+	dispatch.commands[(alias:gsub("%s+", "_"))] = function() to_app("command", name, {}) end
 end
 local function set_debug(value)
 	debug_on = value == "On"
@@ -481,6 +486,34 @@ apply_room_sensors = function()
 	for _, id in ipairs(full) do log("warn", "room sensor %d has no free slot: eight are in use", id) end
 	pcall(C4.PersistSetValue, C4, "room_sensors", table.concat(ids, ","))
 	if #writes > 0 then log("info", "room sensors: %d picked, %d slot setting(s) written", #ids, #writes) end
+end
+
+-- Leave Out Room and Count Room (D35, #118): the picked sensor's slot, then the core's own slot command. The picker
+-- gives a device id as Room Sensors does (sensor_device).
+for alias, name in pairs(surface.ROOM_COMMANDS) do
+	dispatch.commands[(alias:gsub("%s+", "_"))] = function(params)
+		params = type(params) == "table" and params or {}
+		local picked = setup.parse_ids(params.Room or params.ROOM or params.room)[1]
+		local id = picked and sensor_device(picked)
+		for n = 1, slots_mod.COUNT do
+			local dev = id and slot_device(n)
+			if dev and (dev == id or dev == picked) then
+				log("info", "%s: room sensor %d", alias, n)
+				to_app("command", name, { Slot = tostring(n) })
+				return
+			end
+		end
+		log("warn", "%s: %s is not one of the Room Sensors; nothing changed", alias,
+			picked and ("device " .. picked) or "no sensor picked, so it")
+	end
+end
+
+-- Dev Page (dk/devcmds.lua, dev builds): the release's Properties page until the next reload, to look at it.
+if devcmds then
+	devcmds.set_page = function(kind)
+		page_kind = kind
+		apply_visibility()
+	end
 end
 
 function ExecuteCommand(command, params)

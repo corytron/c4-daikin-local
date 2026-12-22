@@ -306,7 +306,21 @@ function M.proxy_map(params)
 	show("GetProxyDevicesById(" .. (id - 1) .. ")", function() return C4:GetProxyDevicesById(id - 1) end)
 end
 
+-- Dev Page (#118): show the Properties page as a release does, or the development one again; a reload restores it.
+--   tools/devctl.py run "Dev Page" KIND=release   (or dev)
+function M.page(params)
+	local kind = tostring(params and params.KIND or "")
+	if (kind ~= "release" and kind ~= "dev") or type(M.set_page) ~= "function" then
+		say("Dev Page: give KIND=release or KIND=dev")
+		return
+	end
+	M.set_page(kind)
+	pcall(C4.SetPropertyAttribs, C4, "Dev Server", kind == "release" and 1 or 0) -- a release has no such row
+	say("the Properties page is the %s one", kind)
+end
+
 M.commands = {
+	Dev_Page = M.page,
 	Dev_Probe_Mdns = M.probe,
 	Dev_Presets = M.presets,
 	Dev_Preset_Add = M.preset_add,
