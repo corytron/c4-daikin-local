@@ -8,19 +8,16 @@
 
 **Documents:** [Current state](docs/status.md) · [Design contract](docs/design.md) ·
 [Simulation model](docs/comfortsim-model.md) · [Owner's manual](docs/driver-manual.md)
-(the driver's Documentation tab, a stub until there is a driver) ·
+(the driver's Documentation tab) ·
 [Changelog](CHANGELOG.md) · [Design notes](docs/README.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) ·
 [Code of conduct](CODE_OF_CONDUCT.md) · [License](LICENSE) and [notice](NOTICE)
 
-> **Nothing to install yet.** The project is at its design stage: the
-> contract is written, the real thermostat has been read but not yet
-> written to, and the driver in this repository is a skeleton that loads in
-> Composer, shows its version and its Documentation tab, and does nothing
-> else. There is no release. [`docs/status.md`](docs/status.md) says where
-> the work stands.
+> **New, and tested on one house.** The driver works on the author's own
+> system. [`docs/status.md`](docs/status.md) says what has been checked
+> there and what has not.
 
-**Smarter Daikin One Thermostat** will be a
+**Smarter Daikin One Thermostat** is a
 Control4 DriverWorks driver for the **Daikin One Touch** thermostat, and
 the other Daikin One thermostats, over Daikin's Local API: plain HTTP on the
 local network, no cloud account in the control path. An independent
@@ -28,58 +25,51 @@ personal project for one home, offered as is under the Apache License 2.0.
 Not affiliated with, endorsed by or supported by Daikin, ecobee or Snap One
 (Control4); see [License, trademarks and provenance](#license-trademarks-and-provenance).
 
-## What it will do
+## What it does
 
-To Control4 it will be one ordinary thermostat. Behind that it adds three
+To Control4 it is one ordinary thermostat. Behind that it adds three
 things the thermostat cannot do by itself:
 
-- **Averaging** of several room temperature sensors (any Control4
-  temperature source), so the house is held to the rooms people are in, not
+- **Averaging** of several room temperature sensors (ecobee sensors, picked
+  by room), so the house is held to the rooms people are in, not
   to the hallway the thermostat hangs in.
 - **Occupancy weighting** of those sensors.
 - **Home / Away / Sleep periods** run from Control4's presets and schedule.
 
 The Local API reports the thermostat's temperature but cannot accept one,
-so the driver will steer by shifting the setpoint it sends, inside a clamp,
-and fall back to the thermostat's own reading when its sensors go quiet. It
-will find thermostats on the network by mDNS, let the dealer pick one, and
-follow it when its address changes. Every one of these is a decision of the
-design contract, [`docs/design.md`](docs/design.md), which holds the
-details; none of it is built yet.
+so the driver steers by shifting the setpoint it sends, inside a clamp, and
+falls back to the thermostat's own reading when its sensors go quiet. It
+finds thermostats on the network by mDNS, lets the dealer pick one, and
+follows it when its address changes. The
+[owner's manual](docs/driver-manual.md) says how to set it up; the design
+contract, [`docs/design.md`](docs/design.md), holds the details.
 
-The control logic is developed against a Monte Carlo simulation of the
-thermostat, the house, the sensors and the people in it, run on a GPU,
-before any of it runs on a real system
+The control logic was first worked out against a Monte Carlo simulation of
+the thermostat, the house, the sensors and the people in it, run on a GPU
 ([`docs/comfortsim-model.md`](docs/comfortsim-model.md)).
 
 ## Status
 
 [`docs/status.md`](docs/status.md) is the one-page current state: what the
-house runs, what was measured on the thermostat, and what is open. The work
-goes through gates ([`docs/design.md`](docs/design.md), section 1): the
-probe of the real thermostat (G0), a design review (G1), then three
-versions, each adding one layer, and the cut-over, after which the stock
-cloud driver is removed. No thermostat code is written before G1. Every open
+house runs, what was measured on the thermostat, and what is open. Every open
 item is an [issue](https://github.com/corytron/c4-daikin-local/issues),
-tracked on the project board "Daikin driver"; what each release changes
-will be in the [changelog](CHANGELOG.md).
+tracked on the project board "Daikin driver"; what each release changes is in
+the [changelog](CHANGELOG.md).
 
-What the first release is planned to need, from the contract (not yet
-verified): a Control4 controller on OS 3.3.0 or newer managed with Composer
+You need a Control4 controller on OS 3.3.0 or newer managed with Composer
 Pro, and a Daikin One thermostat on the controller's network with its Local
-API turned on.
+API turned on and its own schedule turned off.
 
 ## Download
 
-There is nothing to download yet. When there is, releases and prereleases
-will be on the
+Releases and prereleases are on the
 [Releases page](https://github.com/corytron/c4-daikin-local/releases),
 built and attached by the repository's Release workflow
 ([`release.yml`](.github/workflows/release.yml)) from `main`, never by hand.
-Each will carry the driver (`daikin_local.c4z`), `SHA256SUMS.txt`,
+Each carries the driver (`daikin_local.c4z`), `SHA256SUMS.txt`,
 `manifest.json` (the build, the commit and each package's sha256), and a
 Sigstore build-provenance attestation (`attestations.sigstore.json` and
-`daikin-drivers.intoto.jsonl`), which you will be able to check with
+`daikin-drivers.intoto.jsonl`), which you can check with
 `gh attestation verify` as each release's notes show. Releases are numbered
 `X.Y` and named; prereleases for testers are `X.Y-beta.N`
 ([`docs/prerelease-design.md`](docs/prerelease-design.md)).
@@ -132,8 +122,7 @@ repository's Discussions.
 
 [`tools/build.sh`](tools/build.sh) packages the driver with Snap One's
 public driver packager, which you clone yourself (nothing of Snap One's is
-vendored here). Today it builds the skeleton: a driver that loads and does
-nothing, useful only to work on the project.
+vendored here).
 
 ```sh
 git clone https://github.com/snap-one/drivers-driverpackager ~/c4-tools/drivers-driverpackager
@@ -196,7 +185,7 @@ and test the driver) and the settings of luacheck (`.luacheckrc`), busted
 
 ### How a change reaches the house
 
-The author's house will be the one installation, run from the repository
+The author's house is run from the repository
 ([`docs/cicd-gitops-design.md`](docs/cicd-gitops-design.md)):
 
 1. A change is a pull request that closes an issue. Four checks must pass
@@ -220,14 +209,11 @@ The author's house will be the one installation, run from the repository
    `python3 tools/deploy.py done` records the result, which closes the
    issue.
 
-The thermostat's stock cloud driver stays installed as the fallback until
-the cut-over ([`docs/design.md`](docs/design.md), D20).
-
 ## License, trademarks and provenance
 
 Licensed under the **Apache License, Version 2.0**; see [`LICENSE`](LICENSE)
 and [`NOTICE`](NOTICE). The software is provided "AS IS", without warranties
-or conditions of any kind. Once it exists, it will change the setpoints and
+or conditions of any kind. It changes the setpoints and
 the mode of a heating and cooling system on its own: try it on a test system
 first, keep a Composer backup, and understand that your dealer may not
 support third-party drivers.

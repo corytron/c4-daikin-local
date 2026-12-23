@@ -39,7 +39,7 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D17 | Sensor input: binding and variable watch, chosen per slot | decided (owner); open: Q3 |
 | D18 | Minimum OS and Composer targets: as the Hue driver (OS 3.x and 4.x) | assumed (owner to confirm, Q8) |
 | D19 | Repository `c4-daikin-local`, public, run the way the Hue driver's is ([`scaffold-design.md`](scaffold-design.md)) | decided (owner, 2026-12-18) |
-| D20 | The stock cloud driver stays installed as the fallback until cut-over | decided (owner) |
+| D20 | The stock cloud driver stays installed as the fallback until cut-over | decided (owner); ended early by the owner on 2026-12-21: the old driver was removed while a development build ran |
 | D21 | Nothing but the documented keys is written to the thermostat without the owner approving that key | decided (owner) |
 | D22 | The driver is named **Smarter Daikin One Thermostat** in Composer; the manufacturer stays Daikin, the model "Daikin One (Local API)", the file `daikin_local.c4z` (#47) | decided (owner, 2026-12-19) |
 | D23 | The driver finds thermostats by mDNS, the dealer picks one, and the driver follows it by MAC when its address changes | decided (owner, 2026-12-18) |
