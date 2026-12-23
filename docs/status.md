@@ -1,10 +1,10 @@
 # Status
 
-2026-12-23. **The driver works on one house, as a development build; the first release is being prepared (#120).**
+2026-12-23. **The driver runs one house, as a released beta.**
 
 ## What runs on the house
 
-A development build of this driver, under a test file name (design D26), controls the thermostat. The previous Daikin driver was removed on 2026-12-21, which ended the plan to keep it until cut-over (D20). The first release replaces the test device: it is a new device under the release's file name, so its rooms, sensors, presets and schedule are set up again once.
+The release that [`deploy/house.yaml`](../deploy/house.yaml) names; the [house environment](https://github.com/corytron/c4-daikin-local/deployments/house) lists every install. 1.0 beta 1 replaced the test device on 2026-12-23 as a new device under the release's file name (design D26). The previous Daikin driver was removed on 2026-12-21 (D20).
 
 ## Checked on the real system
 
@@ -22,6 +22,7 @@ A Daikin One Touch (firmware 4.1.6) on a Daikin Fit heat pump, Control4 OS 3.4.3
 
 ## Not checked yet
 
+- Found Thermostats on a newly added device, after the fix of #127.
 - Averaging over more than one room sensor, and occupied rooms counting more.
 - The modes Cool, Off and Emergency heat for longer than a moment.
 - A change made at the wall while rooms are averaged.
@@ -34,11 +35,11 @@ A Daikin One Touch (firmware 4.1.6) on a Daikin Fit heat pump, Control4 OS 3.4.3
 | G0 Probe | done as far as the driver needs (#2, design §2.1); the rest is parked |
 | G1 Design review | made on the running driver (D28), feature by feature, instead of before the code |
 | G2 to G4 | built: local control, averaging, presets and schedule |
-| G5 Cut-over | with the first release |
+| G5 Cut-over | done with 1.0 beta 1, 2026-12-23 |
 
 ## Open
 
-- #120 The first release's text; then 1.0's codename and the release itself.
+- 1.0 itself, once what is not checked yet above has been.
 - #40 The driver-first plan: what is left of it.
 - #16, #59, #61, #69, #72: points left after the builds of each part. None blocks a release.
 - #3 and #15 The simulation study and its traces, parked by the owner on 2026-12-19 (D28).
