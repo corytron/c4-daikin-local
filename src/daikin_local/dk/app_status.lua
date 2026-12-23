@@ -243,7 +243,7 @@ local function message(app, p, poll)
 		return "the thermostat is not accepting writes"
 	end
 	if p.suspended then
-		return "another writer is changing the setpoints"
+		return "another writer is changing the setpoints: Resume Offset Writes to write again"
 	end
 	for _, note in ipairs(app.notes) do
 		if note.text then

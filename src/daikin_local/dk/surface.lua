@@ -52,9 +52,8 @@ surface.EVENTS = {
 	{ id = 17, name = "Settings Changed At Thermostat" },
 }
 
--- Device Specific Commands (programming, XML 35_commands_xml/) and the Composer actions (XML 30_actions/), design
--- 6.3 "Commands", with the core's names (dk.app NAMES.commands). Every one reaches the core as
--- app:command(name, params); a slot command carries params.Slot (1 to 8).
+-- The core's commands (dk.app NAMES.commands): every one reaches it as app:command(name, params); a slot command
+-- carries params.Slot (1 to 8). What Composer offers of them is PROGRAMMING and ACTIONS below (design 6.3).
 surface.COMMANDS = {
 	"Averaging On",
 	"Averaging Off",
@@ -69,11 +68,30 @@ surface.COMMANDS = {
 	"Resume Offset Writes",             -- E8, E4
 	"Accept API Version",               -- DF11
 }
--- Composer actions only, after the commands' (no programming refers to them): the proxy side's (dk/proxy.lua).
+-- Composer actions only (no programming refers to them): the proxy side's (dk/proxy.lua).
 surface.PROXY_ACTIONS = {
 	"Create Home, Away and Sleep Presets", -- design 6.2, K10, D32
 }
-surface.SLOT_COMMANDS = { ["Include Sensor"] = true, ["Exclude Sensor"] = true, ["Clear Slot"] = true }
+
+-- The names programming has for core commands, in a dealer's words (D35, #118). A room command carries Room, the
+-- device picker's value, and reaches the core with the Slot that sensor has.
+surface.PROGRAM_NAMES = {
+	["Use Room Average"] = "Averaging On", ["Use Thermostat Reading"] = "Averaging Off",
+}
+surface.ROOM_COMMANDS = { ["Leave Out Room"] = "Exclude Sensor", ["Count Room"] = "Include Sensor" }
+
+-- driver.xml's Device Specific Commands (XML 35_commands_xml/) and Composer actions (XML 30_actions/), in order;
+-- the DEV_ONLY ones stand in blocks of driver.xml that a release build strips.
+surface.PROGRAMMING = {
+	"Use Room Average", "Use Thermostat Reading", "Leave Out Room", "Count Room", "Clear Manual Override",
+	"Return To My Targets", "Take Targets From Thermostat", "Take Over", "Resume Offset Writes",
+	"Accept API Version", "Poll Now", "Clear Slot",
+}
+surface.ACTIONS = {
+	"Create Home, Away and Sleep Presets", "Return To My Targets", "Take Targets From Thermostat", "Take Over",
+	"Resume Offset Writes", "Accept API Version", "Poll Now", "Clear Slot",
+}
+surface.DEV_ONLY = { ["Poll Now"] = true, ["Clear Slot"] = true }
 -- Composer deleting the device (OnDriverRemovedFromProject; E12, K12) calls the core's remove(): one best-effort
 -- write of the targets, then its own stop.
 
