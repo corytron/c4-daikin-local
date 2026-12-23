@@ -290,6 +290,13 @@ describe("driver", function()
 			assert.same({ { "bytes" } }, core.named("mdns_datagram"))
 		end)
 
+		it("tells the core what Director says of the search binding, and of no other (#127)", function()
+			local env = start("release")
+			fake.as(env, env.OnConnectionStatusChanged, surface.MDNS_BINDING, 5353, "OFFLINE")
+			fake.as(env, env.OnConnectionStatusChanged, 6002, 5353, "ONLINE")
+			assert.same({ { "OFFLINE" } }, core.named("mdns_status"))
+		end)
+
 		it("forwards property changes to the core", function()
 			local env = start("release")
 			env.Properties["Offset Clamp (cC)"] = "150"

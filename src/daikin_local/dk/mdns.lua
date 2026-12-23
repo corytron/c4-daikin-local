@@ -495,7 +495,7 @@ end
 -- The binding ------------------------------------------------------------------------------------------------------
 
 -- mdns.socket(binding, c4) -> { open, send, close } for mdns.listener: a dynamic network connection to the mDNS
--- group, created once in a run of the Lua (a create over a binding kept from the last run is allowed: Director
+-- group, created at every open (a create over a binding kept from the last run or the last open is allowed: Director
 -- answers it with a binding removed and the connection ONLINE), connected UDP on 5353 with MIRROR_UDP_PORT, so the
 -- socket's own port is 5353 too (API 32_serial_network_device/_25-NetPortOptions.md, _23-NetConnect.md). c4 defaults
 -- to the global C4. Each function answers true or false, never raises.
@@ -512,7 +512,6 @@ end
 -- A datagram that is no answer about the service costs a length check, one byte and one search (Listener:received),
 -- and nothing in the core (dk/app_start.lua, mdns_datagram); the budgets per slice bound the rest.
 function mdns.socket(binding, c4)
-	local created = false
 	local function director()
 		return c4 or C4
 	end
@@ -520,10 +519,7 @@ function mdns.socket(binding, c4)
 		open = function()
 			local ok = pcall(function()
 				local d = director()
-				if not created then
-					pcall(d.CreateNetworkConnection, d, binding, GROUP)
-					created = true
-				end
+				pcall(d.CreateNetworkConnection, d, binding, GROUP)
 				d:NetPortOptions(binding, PORT, "UDP", { MIRROR_UDP_PORT = true })
 				d:NetConnect(binding, PORT, "UDP")
 			end)
@@ -554,6 +550,8 @@ function mdns.listener(opts)
 	return setmetatable({
 		opts = opts,
 		is_open = false,
+		state = nil,     -- what Director last said of the connection: "ONLINE", "OFFLINE" or nothing yet
+		heard = 0,       -- datagrams of others since the last question
 		asked_at = nil,
 		again = nil,
 		slice = nil,
@@ -586,7 +584,28 @@ function Listener:clock()
 	return nil
 end
 
--- open() -> bool: connects the binding unless it is open already. It stays open until stop().
+-- status(state): OnConnectionStatusChanged for the discovery binding. Kept only: the next question acts on it.
+function Listener:status(state)
+	self.state = tostring(state)
+end
+
+-- Why the open binding is not to be trusted, or nil (#127). An open that Director could not make raises nothing and
+-- used to be believed for the life of the driver: a new device whose first open failed (another socket held port
+-- 5353) never heard a thermostat again. So the binding is deaf when Director says it is not online, or when not one
+-- datagram of anybody came since the last question: on 5353 the thermostat's own answer is among them.
+function Listener:deaf()
+	if not self.is_open or self.asked_at == nil then
+		return nil
+	elseif self.state ~= nil and self.state ~= "ONLINE" then
+		return "it is " .. self.state
+	elseif self.heard == 0 then
+		return "nothing heard since the last question"
+	end
+	return nil
+end
+
+-- open() -> bool: connects the binding unless it is open already. It stays open until stop(), or until ask() finds
+-- it deaf.
 function Listener:open()
 	if self.is_open then
 		return true
@@ -619,10 +638,16 @@ function Listener:ask()
 	if now and self.asked_at and now >= self.asked_at and now - self.asked_at < ASK_FLOOR_MS then
 		return false, "floor"
 	end
+	local why = self:deaf()
+	if why then
+		self:say("debug", "mDNS: opening the connection again: %s", why)
+		self:call("close")
+		self.is_open, self.state = false, nil
+	end
 	if not self:open() then
 		return false, "open"
 	end
-	self.asked_at = now
+	self.asked_at, self.heard = now, 0
 	local sent = self:send_query()
 	if self.again == nil then
 		local ok, timer = self:call("timer", REPEAT_MS, function()
@@ -678,6 +703,7 @@ function Listener:received(_binding, _port, data, _from)
 		tally.query = tally.query + 1
 		return "query"
 	end
+	self.heard, self.state = self.heard + 1, "ONLINE" -- somebody else's datagram: the binding works (#127)
 	local size = type(data) == "string" and #data or 0
 	if size < 12 or size > MAX_DATAGRAM then
 		tally.unparsed = tally.unparsed + 1 -- no DNS header, or larger than an mDNS message: unread, no budget
