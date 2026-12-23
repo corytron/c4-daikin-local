@@ -7,8 +7,7 @@ roadmap and no support obligation. Bug reports, questions and pull requests
 are welcome all the same. This page says what a contribution has to respect
 and how it reaches `main`; the [README](README.md) says what the driver is
 meant to do and how it is built, and [`docs/status.md`](docs/status.md)
-where the work stands (today: the design stage, with a driver skeleton and
-no thermostat code).
+where the work stands.
 
 ## License of contributions
 

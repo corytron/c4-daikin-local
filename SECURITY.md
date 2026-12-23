@@ -8,11 +8,9 @@ handled in good faith, on a best-effort basis.
 
 ## Supported versions
 
-**None yet: there is no release, and the driver is at its design stage**
-(2026-12-18; [`docs/status.md`](docs/status.md)). Once there is a release,
-only the **latest release** on the
-[Releases page](https://github.com/corytron/c4-daikin-local/releases) will
-be supported: the `daikin_local.c4z` attached to it, identified by the build
+Only the **latest release** on the
+[Releases page](https://github.com/corytron/c4-daikin-local/releases) is
+supported: the `daikin_local.c4z` attached to it, identified by the build
 number it shows as **Driver Version** in Composer. Older builds get no
 fixes; update in place through Composer's *Add or Update Driver or
 Agent...*. Prereleases for testers (`X.Y-beta.N`) are not supported
@@ -23,7 +21,7 @@ developer's dev-loop key, and are never supported as a production driver;
 their Driver Version reads the build number followed by `-dev`, so one can
 be told from the release of the same number.
 
-Until there is a release, reports about the repository itself (the
+Reports about the repository itself (the
 workflows, the tooling, the build, a leak of private data) are in scope as
 below.
 

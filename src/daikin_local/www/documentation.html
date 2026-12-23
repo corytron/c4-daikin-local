@@ -27,68 +27,132 @@ img { max-width: 100%; }
 <body>
 
 <h1>Smarter Daikin One Thermostat</h1>
-<p class="subtitle">A Control4 driver, in design, for Daikin One thermostats over Daikin&#39;s Local API on the home network. This build is a skeleton: it loads, shows its version and this page, and does nothing else. It does not talk to any thermostat. This is an independent, community-written driver: it is not made, endorsed or sponsored by Daikin, Snap One or Control4.</p>
-<div class="note"><b>Before you start.</b> This build is for development and review only: it cannot control a thermostat, so do not remove or replace the driver that controls your thermostat today. Keep a Composer backup before you install or update. Update the driver in place (Driver &gt; Add or Update Driver or Agent); never delete the device and add it again, because that loses its settings and every connection and programming line that names it. The driver needs Control4 OS 3.3.0 or later.</div>
+<p class="subtitle">A Control4 driver for Daikin One thermostats over Daikin&#39;s Local API on the home network. It holds the house to the average of the rooms you choose instead of the wall the thermostat hangs on. This is an independent, community-written driver: it is not made, endorsed or sponsored by Daikin, Snap One or Control4.</p>
+<div class="note"><b>Before you start.</b> Keep a Composer backup before you install or update. Update the driver in place (Driver &gt; Add or Update Driver or Agent); never delete the device and add it again, because that loses the thermostat it follows, its room sensors, its presets and every connection and programming line that names it. The driver needs Control4 OS 3.3.0 or later.</div>
 <h3>Contents</h3>
 <ol class="toc">
 <li><a href="#what-it-does">What it does</a></li>
-<li><a href="#what-it-is-designed-to-do">What it is designed to do</a></li>
 <li><a href="#what-you-need">What you need</a></li>
-<li><a href="#setup">Setup</a></li>
+<li><a href="#at-the-thermostat-first">At the thermostat, first</a></li>
+<li><a href="#setup-in-composer">Setup in Composer</a></li>
 <li><a href="#properties">Properties</a></li>
+<li><a href="#in-the-control4-app">In the Control4 app</a></li>
 <li><a href="#actions">Actions</a></li>
-<li><a href="#events-for-programming">Events for programming</a></li>
+<li><a href="#programming">Programming</a></li>
 <li><a href="#troubleshooting">Troubleshooting</a></li>
 <li><a href="#limits">Limits</a></li>
 <li><a href="#license-and-project">License and project</a></li>
 </ol>
 <h2 id="what-it-does">What it does</h2>
-<p>Nothing yet. The project is at its design stage: the design is being reviewed, and no thermostat code has been written. A device of this build reads its own version, writes one line to its Lua tab when it loads, and sends nothing on the network.</p>
-<h2 id="what-it-is-designed-to-do">What it is designed to do</h2>
-<p>The plans below are the design, not features of this build; they may change at the design review, and the <a href="https://github.com/corytron/c4-daikin-local/blob/main/docs/design.md">design contract</a> is where they are kept.</p>
 <ul>
-<li>To Control4, one ordinary thermostat, controlled over Daikin&#39;s Local API on the home network, with no cloud in the control path.</li>
-<li>Averaging of several room temperature sensors, with occupancy weighting, and Home, Away and Sleep periods run from Control4.</li>
-<li>Control4 runs the periods, so the thermostat&#39;s own schedule must be switched off at the thermostat (Settings &gt; schedule). It has to be off and stay off: this will be a requirement of the driver, not an option. The thermostat&#39;s local interface cannot switch the schedule, so the driver cannot do it for you; it will report when the schedule seems to be on.</li>
-<li>Finding thermostats on the network by mDNS, letting the dealer pick one, and following it when its address changes.</li>
+<li>To Control4 it is one ordinary thermostat: temperature, heat and cool targets, mode, fan, humidity, presets, a schedule and hold. Everything runs over your own network, with no Daikin cloud account in the path.</li>
+<li>It averages the ecobee room sensors you pick. It keeps that average between your targets.</li>
+<li>Presets and the schedule are Control4&#39;s own. Each preset can also say which rooms count, and how much.</li>
+<li>It finds the thermostat on the network and follows it when its address changes.</li>
 </ul>
-<p>The control logic is developed against a simulation before it is written for the controller. The <a href="https://github.com/corytron/c4-daikin-local/blob/main/docs/status.md">project status</a> says how far the work has come.</p>
+<p>The thermostat accepts a setpoint but not a room temperature. So when the rooms are warmer or cooler than the wall, the driver sends the thermostat setpoints that are shifted by the difference, up to 3.6 &#176;F either way. <b>The numbers on the wall can therefore differ from your targets in the app.</b> That is the driver working, and the app&#39;s Extras page shows both. When no room sensor gives a reading, the driver removes the shift and the thermostat runs on its own reading.</p>
 <h2 id="what-you-need">What you need</h2>
 <ul>
 <li>A Control4 controller on OS 3.3.0 or later, and Composer Pro.</li>
-<li>For this build, nothing else: it does not use a thermostat.</li>
+<li>A Daikin One thermostat on the same network as the controller. The driver was tested on a Daikin One Touch.</li>
+<li>For averaging: ecobee room sensors already in the project through Control4&#39;s ecobee driver.</li>
 </ul>
-<h2 id="setup">Setup</h2>
+<h2 id="at-the-thermostat-first">At the thermostat, first</h2>
 <ol>
-<li>Add the driver to a room (Items &gt; Search: Smarter Daikin One Thermostat). It has no connections to make.</li>
-<li>Read <b>Driver Version</b> on its Properties page. There is nothing else to set.</li>
+<li>Turn on the Local API: <b>Settings &gt; Wi-Fi &gt; Local API</b>. It is off by default, and only the thermostat itself can turn it on.</li>
+<li>Turn the thermostat&#39;s own schedule off: <b>Settings &gt; schedule</b>. It must stay off, because Control4 runs the schedule. The driver cannot turn it off for you.</li>
 </ol>
+<h2 id="setup-in-composer">Setup in Composer</h2>
+<ol>
+<li>Stop using any other driver for the same thermostat: take it off the rooms, and remove its schedule and programming. Two drivers would each undo what the other sends. Delete the old one when you are happy with this one.</li>
+<li>Add <b>Smarter Daikin One Thermostat</b> to the room the thermostat is in.</li>
+<li>Pick the thermostat under <b>Found Thermostats</b>. If the list stays empty, type its IP address under <b>Address</b>.</li>
+<li>Under <b>Room Sensors</b>, press Select and tick the ecobee sensors that count, up to eight.</li>
+<li>In Connections, connect the thermostat to each room it serves (the room&#39;s Temperature and Temperature Control).</li>
+<li>On the Actions tab, press <b>Create Home, Away and Sleep Presets</b> if you want a starting set.</li>
+<li>Choose File &gt; Refresh Navigators.</li>
+</ol>
+<p><b>Status</b> should then read &quot;Running on the average of N readings&quot;, followed by the temperature.</p>
 <h2 id="properties">Properties</h2>
 <table>
 <tr><th>Property</th><th>What it is</th></tr>
-<tr><td>Driver Version</td><td>Read-only. The build number of the installed driver. A development build shows the number followed by <code>-dev</code>.</td></tr>
-<tr><td>Debug Mode</td><td>Off (default) or On. On writes the driver&#39;s steps to the Lua tab; turn it off again afterwards.</td></tr>
+<tr><td>Driver Version</td><td>Read-only. The build number of the installed driver.</td></tr>
+<tr><td>Status</td><td>Read-only. What the house is running on, or what needs attention.</td></tr>
+<tr><td>Found Thermostats</td><td>The Daikin One thermostats found on the network. Pick yours.</td></tr>
+<tr><td>Address</td><td>The thermostat&#39;s IP address. Type it only if the thermostat is not found.</td></tr>
+<tr><td>Room Sensors</td><td>The ecobee sensors to average, picked by room and name.</td></tr>
+<tr><td>Count the Thermostat</td><td>No (default) or Yes. Yes puts the thermostat&#39;s own reading in the average like one more room.</td></tr>
+<tr><td>Occupied Rooms</td><td>How a room with people in it counts: Count the same (default), Count more, or Only occupied rooms.</td></tr>
+<tr><td>Room Sensor 1 to 8</td><td>Read-only, one line for each sensor in use: its name, its reading and how old the reading is.</td></tr>
+<tr><td>Default Hold</td><td>What a change by hand does to the schedule: Until Next (default) lasts until the next scheduled preset; Permanent lasts until someone ends the hold.</td></tr>
+<tr><td>Advanced Settings</td><td>Hidden (default) or Shown. Shown adds the tuning and diagnostic properties. The defaults suit a normal house.</td></tr>
+<tr><td>Debug Mode</td><td>Off (default) or On. On writes what the driver sees and does to the Lua tab.</td></tr>
 </table>
-<p>A development build also shows <b>Dev Server</b>, which the project&#39;s developers use to load new code during a test; leave it empty. A release build does not have it.</p>
+<p>Settings named &quot;(cC)&quot; under Advanced Settings are in hundredths of a degree Celsius: 100 is 1 &#176;C, or 1.8 &#176;F.</p>
+<h2 id="in-the-control4-app">In the Control4 app</h2>
+<h3 id="targets-mode-and-fan">Targets, mode and fan</h3>
+<p>A change shows at once. If the thermostat does not take a mode or a fan choice, the app goes back to what the thermostat reports.</p>
+<h3 id="presets">Presets</h3>
+<p>The starting set is Home 69 / 77 &#176;F, Away 64 / 80 &#176;F and Sleep 66 / 76 &#176;F (heat / cool). Change them, or add your own, in the app. Editing the preset that is in use applies it at once.</p>
+<p>The preset editor also has a weight from 0 to 10 for the thermostat and for each room sensor. For example, to let only the bedrooms count for Sleep, give them a weight and give the other rooms 0. A weight you leave unticked follows the Composer settings.</p>
+<h3 id="schedule-and-hold">Schedule and hold</h3>
+<p>Make the schedule on the app&#39;s Schedule tab. A target changed by hand, in the app or at the wall, sets a hold. Set the hold to Off to go back to the schedule straight away.</p>
+<h3 id="extras">Extras</h3>
+<ul>
+<li><b>Rooms:</b> the average, each room&#39;s reading, and why a room is left out if it is.</li>
+<li><b>Setpoints:</b> the offset in use and the setpoints the thermostat itself shows.</li>
+<li><b>Units:</b> Fahrenheit or Celsius for the app only. The thermostat keeps its own units.</li>
+</ul>
 <h2 id="actions">Actions</h2>
-<p>None.</p>
-<h2 id="events-for-programming">Events for programming</h2>
-<p>None.</p>
+<table>
+<tr><th>Action</th><th>When to use it</th></tr>
+<tr><td>Create Home, Away and Sleep Presets</td><td>Once, for a starting set. A preset that already has one of those names is left alone.</td></tr>
+<tr><td>Return To My Targets</td><td>Go back to your Control4 targets after a change made outside Control4.</td></tr>
+<tr><td>Take Targets From Thermostat</td><td>Make the thermostat&#39;s current setpoints your targets.</td></tr>
+<tr><td>Take Over</td><td>When Status says another device in the project has the same thermostat, and this is the one that should control it.</td></tr>
+<tr><td>Resume Offset Writes</td><td>After Status says another writer is changing the setpoints, and you have stopped that writer.</td></tr>
+<tr><td>Accept API Version</td><td>After a firmware update that changed the Local API&#39;s version, when Status asks for it.</td></tr>
+</table>
+<h2 id="programming">Programming</h2>
+<h3 id="commands">Commands</h3>
+<p>Besides the usual thermostat commands, the device has:</p>
+<ul>
+<li><b>Use Room Average</b> and <b>Use Thermostat Reading</b>: turn the averaging on or off.</li>
+<li><b>Leave Out Room</b> and <b>Count Room</b>: take a room sensor out of the average, or put it back. Pick the sensor by room.</li>
+<li><b>Clear Manual Override</b>: end a change made by hand.</li>
+<li>The last five actions above, for use in programming.</li>
+</ul>
+<h3 id="events">Events</h3>
+<ul>
+<li><b>Thermostat Offline</b>, <b>Thermostat Online</b>, <b>Changed While Offline</b>, <b>Not Accepting Writes</b></li>
+<li><b>Manual Override Started</b>, <b>Manual Override Cleared</b>, <b>Another Writer</b>, <b>Settings Changed At Thermostat</b></li>
+<li><b>Sensor Stale</b>, <b>Sensor Recovered</b>, <b>No Fresh Sensors</b>, <b>Sensor Source Missing</b>, <b>Offset At Clamp</b></li>
+<li><b>Identity In Doubt</b>, <b>Same Thermostat As Another Device</b>, <b>Started From Old State</b>, <b>Firmware Or API Version Changed</b></li>
+</ul>
+<p>The averaged temperature, the thermostat&#39;s own reading, the offset and the number of working sensors are also variables.</p>
 <h2 id="troubleshooting">Troubleshooting</h2>
 <table>
 <tr><th>What you see</th><th>What to do</th></tr>
-<tr><td>Driver Version is empty</td><td>The driver did not finish loading: set Debug Mode to On, update the driver in place, and read the Lua tab.</td></tr>
-<tr><td>A Driver Version ending in <code>-dev</code></td><td>A development build is installed. It is meant for a test only; ask whoever installed it.</td></tr>
-<tr><td>Something else</td><td>Set Debug Mode to On, repeat the problem, read the Lua tab, then set it back to Off. Remove addresses, MAC addresses, device names and room names before posting a log anywhere.</td></tr>
+<tr><td>Found Thermostats is empty</td><td>Check that the Local API is on at the thermostat, and that the thermostat and the controller are on the same network. Typing the address works when discovery is blocked.</td></tr>
+<tr><td>Status says offline</td><td>Check the thermostat&#39;s Wi-Fi and that its Local API is still on. The driver keeps looking and reconnects by itself.</td></tr>
+<tr><td>Status says &quot;too few sensors&quot;</td><td>No room sensor has a recent reading. Check the sensors in the ecobee driver. Until they return, the thermostat runs on its own reading.</td></tr>
+<tr><td>The wall shows other numbers than the app</td><td>Normal while rooms are averaged. Extras &gt; Setpoints shows both.</td></tr>
+<tr><td>The setpoints keep changing back</td><td>Something else is controlling the thermostat: its own schedule, the Daikin app&#39;s away or geofencing, or another driver. Turn it off, then press Resume Offset Writes.</td></tr>
+<tr><td>A room has no thermostat in the app</td><td>Connect the thermostat to the room (Setup, step 5), then refresh Navigators.</td></tr>
+<tr><td>A Driver Version ending in <code>-dev</code></td><td>A development build is installed. Ask whoever installed it.</td></tr>
+<tr><td>Something else</td><td>Set Debug Mode to On, repeat the problem, read the Lua tab, then set it back to Off. Remove addresses, MAC addresses, device names and room names before you post a log anywhere.</td></tr>
 </table>
+<p>The equipment decides when to run. An inverter system such as Daikin Fit can keep running at low speed past your target, which is not a fault of the driver.</p>
 <h2 id="limits">Limits</h2>
 <ul>
-<li>This build does not control, read or find a thermostat.</li>
-<li>No property, action or event beyond those listed above exists yet.</li>
+<li>Room sensors are ecobee sensors. Other temperature sources can be set by hand under Advanced Settings, but that has been tried less.</li>
+<li>The driver cannot see whether the thermostat&#39;s own schedule is on, and cannot switch it off.</li>
+<li>Humidity can be read but not set. The Local API has no outdoor temperature, filter or screen lock.</li>
+<li>One device controls one thermostat. Never point two devices at the same one.</li>
 </ul>
 <h2 id="license-and-project">License and project</h2>
 <p>The source, the design and the issue tracker are on <a href="https://github.com/corytron/c4-daikin-local">GitHub</a>. Report a problem through its issues; for a security problem use its private vulnerability reporting.</p>
-<p>Not affiliated with, endorsed by or sponsored by Daikin, Snap One or Control4. Daikin and Daikin One are trademarks of Daikin Industries, Ltd. Control4 is a trademark of Snap One, LLC. Licensed under the Apache License 2.0.</p>
+<p>Not affiliated with, endorsed by or sponsored by Daikin, Snap One, Control4 or ecobee. Daikin, Daikin One and Daikin Fit are trademarks of Daikin Industries, Ltd. Control4 is a trademark of Snap One, LLC. ecobee is a trademark of ecobee Inc. Licensed under the Apache License 2.0.</p>
 
 <!-- CHANGELOG -->
 
