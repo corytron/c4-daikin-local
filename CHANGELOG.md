@@ -27,6 +27,10 @@ is no release yet.
 - **Programming.** Commands to leave a room out of the average or count it again, picked by its sensor's name, to switch the averaging on or off, and to end a change made by hand; 17 events; variables for the average, the offset and the thermostat's own reading (#58, #118).
 - **A room's thermostat.** The device can be connected to the rooms it serves (Temperature and Temperature Control) (#112).
 
+### Fixed
+
+- Found Thermostats stayed empty for good when the driver's first try to listen on the network failed, as on the first install of beta 1. The driver now notices and tries again, every 30 seconds until it finds a thermostat (#127).
+
 ### Known limits
 
 - Tested on one house: a Daikin One Touch (firmware 4.1.6) on a Daikin Fit heat pump, one ecobee room sensor, Control4 OS 3.4.3 and Composer Pro 3.4.2. Averaging over several rooms, the modes Cool, Off and Emergency heat, and a change made at the wall while rooms are averaged have had little or no testing on a real system (#40).

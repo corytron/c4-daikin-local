@@ -542,10 +542,12 @@ function ReceivedFromNetwork(binding, port, data, from)
 	end
 end
 
--- The mDNS binding's status, at debug level: what Director did with the connection (API 32/_27; #67).
+-- The mDNS binding's status, at debug level: what Director did with the connection (API 32/_27; #67). The core
+-- opens it again when it is not online (#127).
 function OnConnectionStatusChanged(binding, port, state)
 	if devcmds and select(2, pcall(devcmds.status_changed, binding, port, state)) == true then return end
 	log("debug", "network binding %s port %s: %s", tostring(binding), tostring(port), tostring(state))
+	if tonumber(binding) == surface.MDNS_BINDING then to_app("mdns_status", state) end
 end
 
 -- Development builds only (dk/devcmds.lua, #67): a UDP server's callbacks (API 33_server_sockets/_2, _5).

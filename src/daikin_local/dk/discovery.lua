@@ -51,12 +51,14 @@ local MAX_ROWS = 16       -- rows of Found Thermostats; the pinned row always ha
 local NAME_LEN, TEXT_LEN = 63, 32 -- device text cut to these before a property (DF5)
 local START_MS = 3000     -- the question at load
 local SLOW_MS = 600000    -- then every 10 minutes (DF1)
+local SEARCH_MS = 30000   -- or this often while no thermostat is picked and none is found: a dealer is waiting (#127)
 local FOLLOW_MS = { 10000, 30000, 60000, 120000, 300000 } -- the questions while offline, the last repeating (DF4)
 local HTTP_PORT = 80      -- a port when neither the record nor the owner gave one (section 2.1)
 local SUPPORTED_API = 1   -- writes stop for another api_ver until it is accepted (DF11)
 local READ_MS = 30000     -- a GET / that has not called back by then no longer blocks a follow (review m2)
 
 discovery.FAILS_OFFLINE, discovery.AGE_TTLS, discovery.MAX_ROWS = FAILS_OFFLINE, AGE_TTLS, MAX_ROWS
+discovery.SEARCH_MS = SEARCH_MS
 discovery.START_MS, discovery.SLOW_MS, discovery.FOLLOW_MS, discovery.READ_MS = START_MS, SLOW_MS, FOLLOW_MS, READ_MS
 
 -- The events (DF8, DF11, design section 6.3), as on_event's first argument.
@@ -342,7 +344,8 @@ function D:slow()
 	self:ask("schedule")
 	self:expire()
 	self:changed()
-	self:schedule("slow", SLOW_MS, function() self:slow() end)
+	local waiting = not self.pin and self:count() == 0
+	self:schedule("slow", waiting and SEARCH_MS or SLOW_MS, function() self:slow() end)
 end
 
 -- GET / at the pinned address, so that nothing is written before it matched (DF9).

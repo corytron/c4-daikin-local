@@ -541,6 +541,13 @@ function M.methods(App, guarded)
 		end
 	end
 
+	-- What Director says of the discovery binding (OnConnectionStatusChanged, #127).
+	function A:mdns_status(state)
+		if self.listener then
+			pcall(self.listener.status, self.listener, state)
+		end
+	end
+
 	function A:_refresh_ui()
 		self.status:forget()
 	end

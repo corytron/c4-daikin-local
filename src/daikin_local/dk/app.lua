@@ -65,6 +65,7 @@
 --   core:property_changed(name, value)       every input property of section 6.3 (names: app.NAMES)
 --   core:command(name, params)     the commands of section 6.3 (app.NAMES.commands); params.Slot for a slot
 --   core:mdns_datagram(data)       bytes heard on the multicast binding
+--   core:mdns_status(state)        what Director says of that binding: "ONLINE" or "OFFLINE"
 --   core:refresh_ui()              the proxy asked for everything again
 --
 -- Writes: the client asks again, as each write leaves its queue, whether writes are allowed (dk.client may_write),
