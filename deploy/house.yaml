@@ -3,15 +3,12 @@
 # `tools/deploy.py status` compares them.
 # docs/cicd-gitops-design.md, section 6. Flat key: value lines only.
 # Ported from corytron/c4-xbox-driver@d9dbb44 deploy/house.yaml (its start state).
-# release: none with build: none is the start state: no release of this driver
-# exists yet (the house runs the thermostat's stock cloud driver, which stays
-# until cut-over, docs/design.md, D20), and with no install recorded nothing
-# reports drift. The pull request that installs the first release or
-# prerelease sets both (release: v1.0 or v1.0-beta.1, build: the build number
-# its package carries, which Composer shows as Driver Version); drivers: names
-# the release's packages without .c4z.
+# release: names the installed release's tag and build: the build number its
+# package carries, which Composer shows as Driver Version; drivers: names the
+# release's packages without .c4z. debug_mode is On until debug_until (#63).
 environment: house
-release: none
-build: none
+release: v1.0-beta.1
+build: 169
 drivers: daikin_local
-debug_mode: Off
+debug_mode: On
+debug_until: 2027-01-18
