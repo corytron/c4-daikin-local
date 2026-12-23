@@ -81,7 +81,7 @@ surface.PROGRAM_NAMES = {
 surface.ROOM_COMMANDS = { ["Leave Out Room"] = "Exclude Sensor", ["Count Room"] = "Include Sensor" }
 
 -- driver.xml's Device Specific Commands (XML 35_commands_xml/) and Composer actions (XML 30_actions/), in order;
--- the DEV_ONLY ones stand between DEV-ONLY markers, which a release build strips.
+-- the DEV_ONLY ones stand in blocks of driver.xml that a release build strips.
 surface.PROGRAMMING = {
 	"Use Room Average", "Use Thermostat Reading", "Leave Out Room", "Count Room", "Clear Manual Override",
 	"Return To My Targets", "Take Targets From Thermostat", "Take Over", "Resume Offset Writes",
