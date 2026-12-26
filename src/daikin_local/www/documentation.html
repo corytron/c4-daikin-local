@@ -97,7 +97,7 @@ img { max-width: 100%; }
 <li><b>Auto</b>, <b>On</b> and <b>Circulate</b> are the thermostat&#39;s own circulate air settings: off, always on, and on a schedule.</li>
 <li><b>Clean 3 Hours</b> runs the fan for three hours, then puts back the fan setting from before. Any other fan choice ends it early, and it goes on after a restart of the controller. Heating and cooling carry on as usual.</li>
 </ul>
-<p>Clean 3 Hours is like One Clean in Daikin&#39;s app but is not the same thing: One Clean uses the fan&#39;s high speed, and Daikin&#39;s Local API cannot set the speed. Daikin&#39;s app shows circulate air as always on while it runs. Before removing the driver, choose another fan setting, or the fan stays on.</p>
+<p>Clean 3 Hours is like One Clean in Daikin&#39;s app but is not the same thing: One Clean picks its own fan speed (Daikin&#39;s app names it; medium on the system this was tested on), and Daikin&#39;s Local API cannot set the speed. To come closest, set the circulate air speed in Daikin&#39;s app to the same one. Daikin&#39;s app shows circulate air as always on while it runs. Before removing the driver, choose another fan setting, or the fan stays on.</p>
 <h3 id="presets">Presets</h3>
 <p>The starting set is Home 69 / 77 &#176;F, Away 64 / 80 &#176;F and Sleep 66 / 76 &#176;F (heat / cool). Change them, or add your own, in the app. Editing the preset that is in use applies it at once.</p>
 <p>The preset editor also has a weight from 0 to 10 for the thermostat and for each room sensor. For example, to let only the bedrooms count for Sleep, give them a weight and give the other rooms 0. A weight you leave unticked follows the Composer settings.</p>
