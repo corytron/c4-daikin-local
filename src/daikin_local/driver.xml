@@ -1277,7 +1277,7 @@
 		<has_remote_sensor>True</has_remote_sensor>
 		<hvac_modes>Off,Heat,Cool,Auto,Emergency</hvac_modes>
 		<hvac_states>Off,Heat,Cool,Aux Heat,Fan,Idle,Dehumidify,Unknown</hvac_states>
-		<fan_modes>Auto,On,Circulate,Clean 3 Hours</fan_modes>
+		<fan_modes>Auto,On,Circulate</fan_modes>
 		<fan_states>Off,On</fan_states>
 		<setpoint_heat_min_f>50</setpoint_heat_min_f>
 		<setpoint_heat_max_f>86</setpoint_heat_max_f>

@@ -139,7 +139,10 @@ describe("driver.xml against the surface manifest (K48)", function()
 	it("declares the static lists the translation sends from", function()
 		local caps = block("capabilities")
 		assert.equal(proxy.HVAC_STATES, caps:match("<hvac_states>(.-)</hvac_states>"))
-		assert.equal(proxy.FAN_MODES, caps:match("<fan_modes>(.-)</fan_modes>"))
+		-- Frozen since the first install (K8: a capability change needs a controller reboot); the driver's own fourth
+		-- choice reaches the proxy at run time, through ALLOWED_FAN_MODES_CHANGED (#142).
+		assert.equal("Auto,On,Circulate", caps:match("<fan_modes>(.-)</fan_modes>"))
+		assert.equal("Auto,On,Circulate,Clean 3 Hours", proxy.FAN_MODES)
 		local modes = {}
 		for m = 0, 4 do modes[#modes + 1] = proxy.MODE_NAMES[m] end
 		assert.equal(table.concat(modes, ","), caps:match("<hvac_modes>(.-)</hvac_modes>"))
