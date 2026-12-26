@@ -457,7 +457,8 @@ local SETPOINT_ROWS = {
 
 -- The rows the core sent (ui.rooms), in order: the average, each source in use, the thermostat; then the Setpoints
 -- section (#114). The setup (ids and labels, with the values of the moment) goes again only when the rows' sources
--- change; otherwise only the state.
+-- change: a new setup redraws the page under a person's finger. The state follows every setup: the proxy keeps the
+-- last of each for an app that starts later, and an older state would lay old values over the new setup (#135).
 function P:send_extras()
 	local rows = self.held.rooms
 	if not rows then return end
@@ -505,8 +506,7 @@ function P:send_extras()
 		self.sent.extras_setup = nil
 		self:notify("extras_setup", setup_xml, "EXTRAS_SETUP_CHANGED", { XML = setup_xml })
 		self:say("debug", "extras setup: %s", setup_xml)
-		self.sent.extras_state = state_xml -- the setup carries the values
-		return
+		self.sent.extras_state = nil
 	end
 	self:notify("extras_state", state_xml, "EXTRAS_STATE_CHANGED", { XML = state_xml })
 end
@@ -819,7 +819,8 @@ function P:make_ui()
 		me.held.state = tonumber(s) or s
 		me:send_state()
 	end)
-	-- The Rooms rows (D34): a list of "key=text", key avg, a slot number or t.
+	-- The Rooms rows (D34): a list of "key=text", key avg, a slot number or t. Always sent: the core calls again at
+	-- each poll, because an app reads the Extras only when it starts and a missed state is not asked for (#135).
 	ui.rooms = method(function(list)
 		if type(list) ~= "table" then return end
 		local rows = {}
@@ -828,6 +829,7 @@ function P:make_ui()
 			if k then rows[k] = text end
 		end
 		me.held.rooms = rows
+		me.sent.extras_state = nil
 		me:send_extras()
 	end)
 	-- Always sent: the core calls fan again after a refused change so Navigator snaps back (app_start set_fan).

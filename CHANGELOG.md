@@ -30,6 +30,7 @@ is no release yet.
 ### Fixed
 
 - Found Thermostats stayed empty for good when the driver's first try to listen on the network failed, as on the first install of beta 1. The driver now notices and tries again, every 30 seconds until it finds a thermostat (#127).
+- Extras in the app could keep old values, such as the thermostat's setpoints after a change, until the app was closed and opened again. The driver sent each change once; it now repeats the current values with every reading of the thermostat, about every 30 seconds, so an app that missed one catches up (#135).
 
 ### Known limits
 
