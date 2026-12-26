@@ -17,7 +17,7 @@
 --   env.wall()                     wall-clock seconds (saved_at, the age of a save)
 --   env.after(seconds, fn)         -> handle with :Cancel()
 --   env.persist_get(key)           -> table or nil;  env.persist_set(key, table)
---                                  keys used: "engine", "sensors", "pin"
+--                                  keys used: "engine", "sensors", "pin", "fan_run"
 --   env.set_property(name, text), env.set_variable(name, value), env.fire_event(name), env.log(level, text)
 --                                  level: "error", "warn", "info", "debug"
 --   env.json_decode(text)          may raise or answer nil
@@ -55,7 +55,8 @@
 --                                  Refused (logged) until the engine has processed a poll: no targets yet
 --   core:set_mode(m)               m: the API's mode, 0 off, 1 heat, 2 cool, 3 auto, 4 emergency heat
 --   core:set_fan(f)                0 auto, 1 on, 2 circulate: written as the fan key alone (section 6.1). ui.fan(f)
---                                  is sent at once; a change that fails sends the thermostat's fan again
+--                                  is sent at once; a change that fails sends the thermostat's fan again.
+--                                  3 is the three-hour run (dk.fan, #142): On, then the fan from before
 --   core:sensor_report(slot, value, scale, info)   scale "C", "F" or "F10" (tenths of °F); converted to cC (SG3).
 --                                  info is reserved, optional and ignored: { last_known = bool, timestamp = seconds }
 --   core:sensor_occupancy(slot, bool)
@@ -79,6 +80,7 @@ local client = require("dk.client")
 local discovery = require("dk.discovery")
 local status = require("dk.app_status")
 local app_start = require("dk.app_start")
+local fan = require("dk.fan")
 
 local app = {}
 app.NAMES = status.NAMES
@@ -349,6 +351,7 @@ function App:on_poll(poll)
 	if (self.engine.fails or 0) == 0 then
 		self.refusal = nil
 	end
+	self:fan_poll(t, poll.fan)
 	self:out(self.engine:poll(t, poll.mode, poll.heat, poll.cool, poll.tstat, poll.limits, poll.delta, poll.units,
 		tavg))
 end
@@ -609,8 +612,10 @@ function App:arm_tick()
 	self.tick_timer = ok and h or nil
 end
 
-for k, v in pairs(app_start.methods(App, guarded)) do
-	App[k] = v
+for _, part in ipairs({ app_start, fan }) do
+	for k, v in pairs(part.methods(App, guarded)) do
+		App[k] = v
+	end
 end
 
 function app.new(env)

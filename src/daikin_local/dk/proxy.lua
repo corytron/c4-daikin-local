@@ -43,9 +43,10 @@ proxy.MODE_NAMES = { [0] = "Off", [1] = "Heat", [2] = "Cool", [3] = "Auto", [4] 
 local MODE_BY_NAME = { off = 0, heat = 1, cool = 2, auto = 3, emergency = 4, ["emergency heat"] = 4 }
 
 -- Daikin fan values (T36: auto, on, circulate) and the names TS 120/_10-ALLOWED_FAN_MODES_CHANGED.md lists.
-proxy.FAN_NAMES = { [0] = "Auto", [1] = "On", [2] = "Circulate" }
-local FAN_BY_NAME = { auto = 0, on = 1, circulate = 2 }
-proxy.FAN_MODES = "Auto,On,Circulate"
+-- 3 is the core's own three-hour run (dk/fan.lua, #142); the list is free text, so its name is ours.
+proxy.FAN_NAMES = { [0] = "Auto", [1] = "On", [2] = "Circulate", [3] = "Clean 3 Hours" }
+local FAN_BY_NAME = { auto = 0, on = 1, circulate = 2, ["clean 3 hours"] = 3 }
+proxy.FAN_MODES = "Auto,On,Circulate,Clean 3 Hours"
 
 -- Daikin's `state` 1 to 8 mapped once (design 6.1 "States and fan"). Must match <hvac_states> in driver.xml (a static
 -- capability, TS 100). 2 is overcool for dehumidification, shown as Dehumidify (T32, #92); 4 with the fan alone

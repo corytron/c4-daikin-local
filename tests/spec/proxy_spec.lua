@@ -338,7 +338,7 @@ describe("notifications from the core's ui", function()
 			h.named("ALLOWED_HVAC_MODES_CHANGED")[2])
 		assert.same({ { MODE = "Auto" } }, h.named("HVAC_MODE_CHANGED"))
 		assert.same({ { MODE = "Circulate" } }, h.named("FAN_MODE_CHANGED"))
-		assert.same({ { MODES = "Auto,On,Circulate" } }, h.named("ALLOWED_FAN_MODES_CHANGED"))
+		assert.same({ { MODES = "Auto,On,Circulate,Clean 3 Hours" } }, h.named("ALLOWED_FAN_MODES_CHANGED"))
 	end)
 
 	it("maps Daikin's states once; outside 1 to 8 is Unknown, logged once (T32, T33, T35)", function()
