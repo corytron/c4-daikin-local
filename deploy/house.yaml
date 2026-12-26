@@ -7,8 +7,8 @@
 # package carries, which Composer shows as Driver Version; drivers: names the
 # release's packages without .c4z. debug_mode is On until debug_until (#63).
 environment: house
-release: v1.0-beta.2
-build: 173
+release: v1.0-beta.3
+build: 179
 drivers: daikin_local
 debug_mode: On
 debug_until: 2027-01-18

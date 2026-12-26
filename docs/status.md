@@ -23,6 +23,7 @@ A Daikin One Touch (firmware 4.1.6) on a Daikin Fit heat pump, Control4 OS 3.4.3
 ## Not checked yet
 
 - Found Thermostats on a newly added device, after the fix of #127.
+- The Extras rows always following a change in the app, after the fix of #135.
 - Averaging over more than one room sensor, and occupied rooms counting more.
 - The modes Cool, Off and Emergency heat for longer than a moment.
 - A change made at the wall while rooms are averaged.
