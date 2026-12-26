@@ -62,6 +62,13 @@ Settings named "(cC)" under Advanced Settings are in hundredths of a degree Cels
 
 A change shows at once. If the thermostat does not take a mode or a fan choice, the app goes back to what the thermostat reports.
 
+The fan has four choices:
+
+- **Auto**, **On** and **Circulate** are the thermostat's own circulate air settings: off, always on, and on a schedule.
+- **Clean 3 Hours** runs the fan for three hours, then puts back the fan setting from before. Any other fan choice ends it early, and it goes on after a restart of the controller. Heating and cooling carry on as usual.
+
+Clean 3 Hours is like One Clean in Daikin's app but is not the same thing: One Clean uses the fan's high speed, and Daikin's Local API cannot set the speed. Daikin's app shows circulate air as always on while it runs. Before removing the driver, choose another fan setting, or the fan stays on.
+
 ### Presets
 
 The starting set is Home 69 / 77 °F, Away 64 / 80 °F and Sleep 66 / 76 °F (heat / cool). Change them, or add your own, in the app. Editing the preset that is in use applies it at once.

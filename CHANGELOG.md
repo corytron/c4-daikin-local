@@ -18,6 +18,7 @@ is no release yet.
 ### Added
 
 - **Local control of a Daikin One thermostat.** Temperature, heat and cool targets, mode, fan and humidity in the Control4 app, over Daikin's Local API on your own network, with no cloud account in the path (#40, #70, #75, #92).
+- **A three-hour fan run.** Clean 3 Hours in the fan menu runs the fan for three hours to filter the air, then puts back the fan setting from before. It is not Daikin's One Clean, which the Local API does not offer: the fan runs at the thermostat's own speed (#142).
 - **Finding and following the thermostat.** The driver finds Daikin One thermostats on the network, you pick one, and it follows that thermostat when its address changes. An address can also be typed (#8, #67).
 - **Room averaging.** Pick ecobee room sensors by room and name, and the driver holds their average between your targets by shifting the setpoints it sends the thermostat, up to 3.6 °F either way. The thermostat's own reading can count too, and occupied rooms can count more. When no sensor has a recent reading, the shift is removed and the thermostat runs on its own reading (#96, #100, #101).
 - **Presets, schedule and hold.** Control4's own presets and schedule run the thermostat. An action creates Home, Away and Sleep to start with. A change by hand, in the app or at the wall, holds until the next scheduled preset, or until you end it if you choose Permanent. Editing the preset in use applies it at once (#88, #90, #110).

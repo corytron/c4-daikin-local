@@ -296,10 +296,7 @@ local function navigator(self, app, p, poll)
 		if poll.state then
 			self:ui("state", poll.state)
 		end
-		local fan = app.fan_pick and app.fan_pick.fan -- a pick on its way is shown ahead of the poll (#73)
-		if fan == nil then
-			fan = poll.fan
-		end
+		local fan = app:shown_fan() -- a pick on its way ahead of the poll (#73), the three-hour run (#142)
 		if fan then
 			self:ui("fan", fan)
 		end

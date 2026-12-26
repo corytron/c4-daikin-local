@@ -124,6 +124,7 @@ function M.methods(App, guarded)
 			end
 			return { saved_at = self:wall(), slots = s:persisted(self.t), excluded = ex }
 		end, force)
+		self:save_fan_run(force)
 	end
 
 	-- After every entry point: what is shown, then what is saved.
@@ -271,6 +272,7 @@ function M.methods(App, guarded)
 		self.disc = self:make_discovery()
 		self.allowed, self.processed, self.hold_writes = false, false, false
 		self.fan_pick = nil
+		self:load_fan_run()
 		self.started = true
 		self:arm_tick() -- first: an error below must not leave the core without its tick
 		self.status:ui("online", false) -- not connected until the first good poll (K10)
@@ -298,7 +300,7 @@ function M.methods(App, guarded)
 		self.client:stop()
 		self.disc:stop()
 		self.listener:stop()
-		self.fan_pick = nil
+		self.fan_pick, self.fan_run = nil, nil
 		self.started = false
 		self.running, self.ta, self.tp, self.online, self.allowed = false, nil, nil, nil, false
 	end
@@ -353,6 +355,7 @@ function M.methods(App, guarded)
 		self:log("info", "a different thermostat: the engine starts clean (%s, E7)", tostring(why))
 		self:out(self.engine:repinned(self:clock()))
 		self.tstat = nil
+		self.fan_run = nil -- it was the old unit's fan (#142)
 		self.hold_writes = true -- nothing queued for the old unit reaches the new one before it is read (E7)
 	end
 
@@ -439,70 +442,6 @@ function M.methods(App, guarded)
 		self:out(self.engine:mode_changed(t, m))
 	end
 	A.set_mode = guarded("set_mode", A._set_mode)
-
-	-- Navigator is told the fan again, even though unchanged: it snaps back. That is a pick still on its way
-	-- (self.fan_pick, below) or else the thermostat's fan.
-	function A:_fan_back()
-		local fan = self.fan_pick and self.fan_pick.fan
-		if fan == nil then
-			fan = self.poll and self.poll.fan
-		end
-		if fan ~= nil then
-			self.status:forget_one("ui.fan")
-			self.status:ui("fan", fan)
-		end
-	end
-
-	-- A fan change from Control4 (section 6.1): a person's act, sent as it is, the fan key alone. The engine
-	-- neither sends nor reads the fan; what stops a write stops this too (may_write, DF9, section 7).
-	-- The pick is shown at once (#73): self.fan_pick = { fan = f, answered = true once the thermostat said ok }
-	-- is what Navigator is told in place of the polled fan, until the first poll after the answer (on_poll) or a
-	-- failure, which puts the thermostat's fan back.
-	function A:_set_fan(f)
-		self:clock()
-		f = tonumber(f)
-		local answer, why
-		if not self.client or not self.running then
-			why = "the driver is not running"
-		elseif not self.processed then
-			why = "no poll of the thermostat is processed yet" -- as a target change is refused
-		else
-			local ok, reason = self:may_write()
-			if ok then
-				answer, why = self.client:set_fan(f)
-			else
-				why = reason or "writes are not allowed now"
-			end
-		end
-		if not answer then
-			self:log("warn", "set_fan(%s) refused: %s", tostring(f), tostring(why))
-			return self:_fan_back()
-		end
-		self.fan_pick = { fan = f }
-		self:log("info", "fan write %s", tostring(f))
-	end
-
-	function A:_on_fan(result, reason, f)
-		local pick = self.fan_pick
-		local mine = pick ~= nil and pick.fan == f -- else a newer pick waits, with an answer of its own
-		if result == "ok" then
-			-- The poll that follows the write carries the fan: on_poll drops the pick and sends that fan to
-			-- Navigator changed or not, so a thermostat that answered ok and kept its fan does not leave
-			-- Navigator on the pick.
-			if mine then
-				pick.answered = true
-			else
-				self.status:forget_one("ui.fan")
-			end
-			return
-		end
-		self:log("warn", "fan write %s %s (%s)", tostring(f), tostring(result), tostring(reason))
-		if mine then
-			self.fan_pick = nil
-		end
-		self:_fan_back()
-	end
-	A.set_fan = guarded("set_fan", A._set_fan)
 
 	A.sensor_report = guarded("sensor_report", App._sensor_report)
 	A.sensor_occupancy = guarded("sensor_occupancy", App._sensor_occupancy)
