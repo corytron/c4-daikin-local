@@ -163,6 +163,30 @@ describe("the joined driver", function()
 		assert.equal(1, #posts) -- nothing more with no sensors: the offset stays at zero
 	end)
 
+	-- An app reads the Extras in full only when it starts; one that missed a state would show old values until the
+	-- next change (#135).
+	it("repeats the Extras values at every poll, and the layout only when it changes", function()
+		local env, c4 = boot()
+		type_address(env, c4)
+		run(c4, 60)
+		local function count(name)
+			local n, last = 0, nil
+			for _, m in ipairs(c4.proxy_messages(PROXY)) do
+				if m[1] == name then n, last = n + 1, m[2].XML end
+			end
+			return n, last
+		end
+		local setups, states = count("EXTRAS_SETUP_CHANGED"), count("EXTRAS_STATE_CHANGED")
+		run(c4, 300) -- nothing changes: ten polls
+		assert.equal(setups, (count("EXTRAS_SETUP_CHANGED")))
+		local n, last = count("EXTRAS_STATE_CHANGED")
+		assert.truthy(n - states >= 9 and n - states <= 11, "states in 300 s: " .. (n - states))
+		assert.matches('id="sp_heat" value="68.0 °F"', last)
+		fake.as(env, env.ReceivedFromProxy, PROXY, "SET_SETPOINT_HEAT", { FAHRENHEIT = "70", CELSIUS = "21" })
+		run(c4, 8)
+		assert.matches('id="sp_heat" value="70.0 °F"', select(2, count("EXTRAS_STATE_CHANGED")))
+	end)
+
 	it("follows a press at the wall and does not write it back", function()
 		local env, c4 = boot()
 		type_address(env, c4)

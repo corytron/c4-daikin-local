@@ -879,7 +879,7 @@ describe("presets (design 6.2, #88)", function()
 	end)
 
 	-- Rooms in Extras (design 6.1, D34, #108).
-	it("shows the rooms in Extras: setup once per shape, then the state alone", function()
+	it("shows the rooms in Extras: setup once per shape, the state after it and at every call", function()
 		local srcs = { { key = "t", label = "Thermostat weight", name = "Thermostat" },
 			{ key = 1, label = "Bed & Bath weight", name = "Bed & Bath" } }
 		local f = fixture({ sources = function() return srcs end })
@@ -892,9 +892,14 @@ describe("presets (design 6.2, #88)", function()
 			.. '<object type="text" id="room_1" label="Bed &amp; Bath" value="69.0 °F"/>'
 			.. '<object type="text" id="room_t" label="Thermostat" value="68.2 °F"/>'
 			.. "</section>" .. DISPLAY_F .. "</extra></extras_setup>", f.named("EXTRAS_SETUP_CHANGED")[1].XML)
-		assert.same({}, f.named("EXTRAS_STATE_CHANGED"))
+		-- The state goes with the setup, so the proxy never keeps an older one beside it (#135).
+		assert.equal(1, #f.named("EXTRAS_STATE_CHANGED"))
+		assert.equal("EXTRAS_STATE_CHANGED", f.sent[#f.sent][1])
 		f.clear()
-		f.p.ui.rooms({ "avg=68.6 °F", "1=69.0 °F", "t=68.2 °F" }) -- nothing changed: nothing sent
+		f.p.ui.rooms({ "avg=68.6 °F", "1=69.0 °F", "t=68.2 °F" }) -- the same again, for an app that missed it (#135)
+		assert.equal(1, #f.named("EXTRAS_STATE_CHANGED"))
+		assert.same({}, f.named("EXTRAS_SETUP_CHANGED"))
+		f.clear()
 		f.p.ui.rooms({ "avg=68.6 °F", "1=69.0 °F, not in Sleep", "t=68.2 °F" })
 		assert.same({}, f.named("EXTRAS_SETUP_CHANGED"))
 		assert.equal('<extras_state><extra><object id="room_avg" value="68.6 °F"/>'

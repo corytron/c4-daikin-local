@@ -38,7 +38,8 @@
 --                                  is not the polled one (a pick, a follow); without it such a read fails
 --   env.ask_sensor(slot)           asks a slot's source for its value (SG6, SG14); the answer comes back later
 --                                  through core:sensor_report
---   env.ui.rooms(list)             the Rooms rows of the Extras, "key=text": avg, a slot number, t (D34)
+--   env.ui.rooms(list)             the Rooms rows of the Extras, "key=text": avg, a slot number, t (D34); called
+--                                  at every poll and on a change, and sent each time (#135)
 --   env.found_list(rows)           Found Thermostats' rows, a list of texts (a list property: C4:UpdatePropertyList)
 --
 -- Methods the Control4 side calls:
@@ -320,6 +321,7 @@ function App:on_poll(poll)
 	self.disc:poll_result(true, poll)
 	self:settings_seen(poll)
 	self.poll = poll
+	self.status:forget_one("ui.rooms") -- the Extras rows go out at every poll, changed or not (#135)
 	if self.fan_pick and self.fan_pick.answered then -- the poll after a fan write: the thermostat's fan is shown
 		self.fan_pick = nil
 		self.status:forget_one("ui.fan")
