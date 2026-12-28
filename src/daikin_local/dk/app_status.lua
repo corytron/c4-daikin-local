@@ -23,7 +23,7 @@ status.NAMES = {
 	-- Inputs, besides the slots ("Slot N Weight", N = 1 to 8).
 	engine = { -- section 4.2, in the contract's units: hundredths of a degree C and seconds
 		["Offset Clamp (cC)"] = "C", ["Smoothing Window (s)"] = "W", ["Deadband (cC)"] = "B",
-		["Offset Write Interval (s)"] = "P", ["Offset Step (cC)"] = "L", ["Offset Step Up (cC)"] = "U",
+		["Offset Write Interval (s)"] = "P", ["Offset Step (cC)"] = "L",
 		["Write Grace (s)"] = "G", ["Setpoint Tolerance (cC)"] = "tol", ["Manual Changes Per Hour"] = "Fn",
 		["Celsius Step (cC)"] = "R",
 	},

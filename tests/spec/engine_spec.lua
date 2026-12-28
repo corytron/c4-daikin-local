@@ -31,6 +31,7 @@ end
 -- Replays one trace; returns the number of events, and nil or a description of the first difference.
 local function replay(trace)
 	trace.cfg.steps = "whole" -- the GPU model has whole °F and Celsius grids; the fine grid (D30) has its own cases below
+	trace.cfg.recover = "paced" -- nor has it the free way back up to the targets (D38), tested below
 	local e = engine.new(trace.cfg)
 	for j, ev in ipairs(trace.events) do
 		local name, now = ev[1], ev[2]
@@ -442,5 +443,107 @@ describe("dk.engine start from a damaged save", function()
 		e:start(100, nil, nil, { user_heat = "x" })
 		local _, rep = e:poll(130, 1, 2100, 2600, 2100, LIM, 200, 1, nil)
 		assert.are.same({ "no_fresh_sensors", "targets_taken" }, rep)
+	end)
+end)
+
+describe("dk.engine on the way back up to the targets (D38)", function()
+	local LIM, DELTA = { 1000, 3200, 1200, 3700 }, 200
+	local HEAT, OFF = 1, 0
+
+	-- An engine at targets 2000/2500 with the offset `ap` on the thermostat, in Celsius steps of 0.1.
+	local function at(ap, mode, more)
+		local cfg = { R = 10, C = 400, W = 300, P = 180, U = 20, L = 100, B = 30 }
+		for k, v in pairs(more or {}) do cfg[k] = v end
+		local e = engine.new(cfg)
+		e:start(0, nil, nil, nil)
+		e:poll(0, mode, 2000, 2500, 2000, LIM, DELTA, 1, 2000)
+		e.ap, e.hh, e.hc, e.lw, e.gaps, e.dirty = ap, 2000 + ap, 2500 + ap, -1000, {}, false
+		return e
+	end
+	-- One poll that shows what the engine last sent, unless told otherwise.
+	local function poll(e, t, mode, tstat, tavg, heat, cool)
+		return e:poll(t, mode, heat or e.hh, cool or e.hc, tstat, LIM, DELTA, 1, tavg)
+	end
+
+	it("returns to the targets in one write, however far below them it was", function()
+		local e = at(-300, HEAT)
+		local send = poll(e, 1000, HEAT, 2000, 2000)
+		assert.are.equal(2000, send.heat)
+		assert.are.equal(2500, send.cool)
+		assert.are.equal(0, e.ap)
+	end)
+
+	it("still stops on the way when the readings ask for a smaller offset, not none", function()
+		local e = at(-300, HEAT)
+		assert.are.equal(1880, poll(e, 1000, HEAT, 1880, 2000).heat)
+	end)
+
+	it("goes above the targets by L at a time, backup heat or not", function()
+		local e = at(-300, HEAT)
+		assert.are.equal(2000, poll(e, 1000, HEAT, 2200, 2000).heat)
+		local send = poll(e, 1200, HEAT, 2200, 2000, 2000, 2500)
+		assert.are.equal(2100, send.heat)
+		assert.is_nil((poll(e, 1230, HEAT, 2200, 2000, 2100, 2600))) -- and not before P
+		assert.are.equal(2200, poll(e, 1410, HEAT, 2200, 2000, 2100, 2600).heat)
+	end)
+
+	it("keeps the step L downward", function()
+		local e = at(0, HEAT)
+		assert.are.equal(1900, poll(e, 1000, HEAT, 1700, 2000).heat)
+	end)
+
+	it("with no fresh sensor goes back to the targets at once", function()
+		local e = at(-300, HEAT)
+		assert.are.equal(2000, poll(e, 1000, HEAT, 1700, nil).heat)
+	end)
+
+	it("follows the readings while off, writing nothing, and starts right after off", function()
+		local e = at(-280, OFF)
+		for t = 1000, 1600, 30 do
+			assert.is_nil((poll(e, t, OFF, 2010, 2000, 1720, 2220)))
+		end
+		assert.are.equal(10, e.ap)
+		-- Turned on at the thermostat: the next poll writes the targets with the present offset.
+		assert.are.equal(2010, poll(e, 1630, HEAT, 2010, 2000, 1720, 2220).heat)
+	end)
+
+	it("starts right when Control4 asks for the mode, and keeps that offset until the poll shows it", function()
+		local e = at(-280, OFF)
+		poll(e, 1000, OFF, 2000, 2000, 1720, 2220)
+		assert.are.equal(0, e.ap)
+		local send = e:mode_changed(1010, HEAT)
+		assert.are.equal(HEAT, send.mode)
+		assert.are.equal(2000, send.heat)
+		poll(e, 1030, OFF, 2200, 2000, 1720, 2220) -- a poll from before the write landed
+		assert.are.equal(0, e.ap)
+	end)
+
+	it("while off drops the offset without a fresh sensor, and holds it under the deadband or while suspended",
+		function()
+			local e = at(-280, OFF)
+			poll(e, 1000, OFF, 2000, nil, 1720, 2220)
+			assert.are.equal(0, e.ap)
+			e = at(-20, OFF)
+			poll(e, 1000, OFF, 2000, 2000, 1980, 2480)
+			assert.are.equal(-20, e.ap)
+			e = at(-280, OFF)
+			e.susp, e.lman = true, 900
+			poll(e, 1000, OFF, 2000, 2000, 1720, 2220)
+			assert.are.equal(-280, e.ap)
+		end)
+
+	it("reads the long step as the offset when a restart hides who wrote it (E6)", function()
+		local e = at(-300, HEAT)
+		local p = e:persisted()
+		local n = engine.new({ R = 10, C = 400, W = 300, P = 180, U = 20 })
+		n:start(2000, p, 10, nil)
+		local _, rep = n:poll(2000, HEAT, 2000, 2500, 2000, LIM, DELTA, 1, 2000)
+		assert.are.same({ "origin_unknown" }, rep)
+		assert.are.same({ heat = 2000, cool = 2500 }, n:shown())
+	end)
+
+	it("keeps the old pacing when told to, and refuses a value it does not know", function()
+		assert.are.equal(1720, poll(at(-300, HEAT, { recover = "paced" }), 1000, HEAT, 2000, 2000).heat)
+		assert.has_error(function() engine.new({ recover = "fast" }) end)
 	end)
 end)

@@ -14,8 +14,8 @@
 
 local presets = {}
 
--- D32: the one-time action's presets, in °F (heat / cool). Setbacks stay small so the heat pump recovers without
--- its backup heat; the owner edits them afterwards in the Control4 app.
+-- D32: the one-time action's presets, in °F (heat / cool). Only a start: the owner edits them afterwards in
+-- the Control4 app.
 presets.STARTERS = {
 	{ name = "Home", heat_f = 69, cool_f = 77 },
 	{ name = "Away", heat_f = 64, cool_f = 80 },
