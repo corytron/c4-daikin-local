@@ -30,7 +30,7 @@ setup.ADVANCED = {
 	"Average", "Offset", "Device Setpoints", "Last Write", "Fresh Sensors", "Connection", "Port",
 	"Poll Interval (s)", "Connection Status", "Control", "Averaging", "Show Thermostat Reading", "Setpoint Steps",
 	"Grid", "Celsius Step (cC)", "Offset Clamp (cC)", "Smoothing Window (s)", "Deadband (cC)",
-	"Offset Write Interval (s)", "Offset Step (cC)", "Offset Step Up (cC)", "Write Grace (s)",
+	"Offset Write Interval (s)", "Offset Step (cC)", "Write Grace (s)",
 	"Setpoint Tolerance (cC)", "Manual Changes Per Hour", "Offset In Emergency Heat", "Sensor Stale Timeout (s)",
 	"Sensor Range Low (cC)", "Sensor Range High (cC)", "Sensor Deviation Limit (cC)", "Outlier Limit (cC)",
 	"Exclude Outliers", "Stuck Time (s)", "Stuck Movement (cC)", "Exclude Stuck Sensors", "Minimum Fresh Sensors",

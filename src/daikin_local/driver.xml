@@ -411,14 +411,6 @@
 				<readonly>false</readonly>
 			</property>
 			<property>
-				<name>Offset Step Up (cC)</name>
-				<type>RANGED_INTEGER</type>
-				<minimum>10</minimum>
-				<maximum>500</maximum>
-				<default>55</default>
-				<readonly>false</readonly>
-			</property>
-			<property>
 				<name>Write Grace (s)</name>
 				<type>RANGED_INTEGER</type>
 				<minimum>10</minimum>

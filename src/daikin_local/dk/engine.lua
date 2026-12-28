@@ -38,7 +38,7 @@ engine.REPORTS = {
 
 engine.DEFAULTS = {
 	C = 200, W = 900, B = 30, P = 600, L = 100, U = 55, G = 60, tol = 5, Fn = 4, R = 50,
-	averaging = true, eheat_offset = true, grid = "follow", origin = "both", steps = "fine",
+	averaging = true, eheat_offset = true, grid = "follow", origin = "both", steps = "fine", recover = "free",
 }
 
 local ORIGINS = { off = 0, step = 1, both = 2 }
@@ -124,6 +124,8 @@ local function configure(s, config)
 	s.avg, s.eheat = cfg.averaging and true or false, cfg.eheat_offset and true or false
 	s.origin = origin
 	s.fixed_grid = cfg.grid ~= "follow" and cfg.grid or nil
+	assert(cfg.recover == "free" or cfg.recover == "paced", "recover is free or paced")
+	s.free = cfg.recover == "free" -- D38: up to the targets at once, and off follows the readings
 	s.fine = cfg.steps == "fine" -- on a Fahrenheit display what is sent lies on the tenths of a degree C (D30)
 	-- model: the six-entry ring of the manual changes holds Fn + 1 times, enough to see "more than Fn"
 	s.mt_keep = max(5, cfg.Fn + 1)
@@ -504,7 +506,11 @@ function Engine:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta)
 		local ok = true
 		for _, p in ipairs({ { heat, self.uh }, { cool, self.uc } }) do
 			local o = p[1] - p[2]
-			ok = ok and self:rgrid(p[1]) == p[1] and abs(o) <= C + gs and abs(o - self.ap) <= self.L + gs
+			local top = self.ap + self.L
+			if self.free then
+				top = max(top, 0) -- the one step that may be longer than L (D38)
+			end
+			ok = ok and self:rgrid(p[1]) == p[1] and abs(o) <= C + gs and o >= self.ap - self.L - gs and o <= top + gs
 		end
 		if ok then
 			self.ap = clamp(rmean((heat - self.uh) + (cool - self.uc), 2), -C, C)
@@ -655,12 +661,20 @@ function Engine:poll(now, mode, heat, cool, tstat, limits, delta, units, tavg)
 		((not self.susp and abs(d) >= band) or (pinned and self.ap ~= 0))
 	if ow then
 		local st = clamp(d, -self.L, self.L)
-		if mode == HEAT or mode == EMHEAT or mode == AUTO then
+		if self.free then
+			st = max(st, min(d, -self.ap)) -- below the person's targets nothing paces the way back up to them (D38)
+		elseif mode == HEAT or mode == EMHEAT or mode == AUTO then
 			st = min(st, self.U)
 		end
 		self.ap = self.ap + st
 		self.lw = now
 		return self:send(now, rep), listed(rep)
+	end
+	-- With the mode off nothing is written, and `applied` follows the readings, so the first write after off is
+	-- right at once (D38). A write under way or a mode asked for keeps the offset it was sent with.
+	if self.free and not on and not pend and (self.rq == nil or self.rq == OFF)
+		and (pinned or (not self.susp and n > 0 and abs(d) >= band)) then
+		self.ap = self.tg
 	end
 	-- 7. send again
 	if self.dirty and not pend and (on or self.rq ~= nil) then
