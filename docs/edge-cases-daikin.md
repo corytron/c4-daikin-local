@@ -271,6 +271,8 @@ Every claim cites one of these. "Assumed" means no source was found.
 - **Sim:** see T31.
 
 ### T31 Auxiliary heat (`state` 8) started by an offset step
+
+*Superseded by D38 (2026-12-28): auxiliary heat may run, and there is no upward step cap.*
 - **Evidence:** auxiliary heat starts when the room falls a set amount below the heat setpoint: by default 3 °F (adjustable from 7 to 3). It is also locked out by outdoor temperature (auxiliary default 50 °F, heat pump 15 °F) [TRC p.44, "Aux Heat Control"]. `state` 8 means auxiliary heat [LA].
 - **Contract today:** **silent.** `C` is 200 cC (3.6 °F) with no step limit, so one offset write can raise the heat setpoint by 3.6 °F at once.
 - **Risk:** high, in cost. Each upward step in cold weather can start resistance heat, unseen by the person.
