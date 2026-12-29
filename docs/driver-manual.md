@@ -13,7 +13,7 @@ A Control4 driver for Daikin One thermostats over Daikin's Local API on the home
 - Presets and the schedule are Control4's own. Each preset can also say which rooms count, and how much.
 - It finds the thermostat on the network and follows it when its address changes.
 
-The thermostat accepts a setpoint but not a room temperature. So when the rooms are warmer or cooler than the wall, the driver sends the thermostat setpoints that are shifted by the difference, up to 3.6 °F either way. **The numbers on the wall can therefore differ from your targets in the app.** That is the driver working, and the app's Extras page shows both. When no room sensor gives a reading, the driver removes the shift and the thermostat runs on its own reading.
+The thermostat accepts a setpoint but not a room temperature. So when the rooms are warmer or cooler than the wall, the driver sends the thermostat setpoints that are shifted by the difference, up to 3.6 °F either way. **The numbers on the wall can therefore differ from your targets in the app.** That is the driver working, and the app's Extras page shows both. A change made at the wall while the thermostat runs moves your target by the same number of degrees. A setpoint chosen there while it is off, or while turning it on, becomes your target as it is. When no room sensor gives a reading, the driver removes the shift and the thermostat runs on its own reading.
 
 ## What you need
 

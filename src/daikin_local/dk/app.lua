@@ -191,7 +191,8 @@ function App:reports(list)
 		self.status:event(ev)
 	end
 	if seen.manual_change then
-		self:log("info", "setpoints changed outside Control4%s: targets follow", seen.for_auto and " (for auto)" or "")
+		self:log("info", "setpoints changed outside Control4%s%s", seen.for_auto and " (for auto)" or "",
+			seen.while_off and " while the mode was off: targets take the thermostat's numbers" or ": targets follow")
 	end
 	if seen.write_lost then
 		self:log("warn", "a write was not seen to land")
