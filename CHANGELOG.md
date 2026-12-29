@@ -34,6 +34,7 @@ is no release yet.
 - Found Thermostats stayed empty for good when the driver's first try to listen on the network failed, as on the first install of beta 1. The driver now notices and tries again, every 30 seconds until it finds a thermostat (#127).
 - Extras in the app could keep old values, such as the thermostat's setpoints after a change, until the app was closed and opened again. The driver sent each change once; it now repeats the current values with every reading of the thermostat, about every 30 seconds, so an app that missed one catches up (#135).
 - After the thermostat had been off, the driver went on with the shift from before it was turned off, and heat could start late. It now follows the room readings while off, so the first setpoint is right. A setpoint held below your target also returns to it in one step instead of several, and Offset Step Up is gone from the Advanced Settings: the driver no longer slows down to avoid backup heat (#151).
+- A temperature chosen at the thermostat while it was off, or while turning it on there, could end up a few degrees off in the app: choosing 69 °F could set the target to 72 °F. The number chosen is now the target (#152).
 
 ### Known limits
 

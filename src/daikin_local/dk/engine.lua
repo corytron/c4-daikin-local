@@ -32,8 +32,8 @@ engine.MODES = { off = OFF, heat = HEAT, cool = COOL, auto = AUTO, emergency_hea
 
 engine.REPORTS = {
 	"manual_change", "write_lost", "offset_at_clamp", "no_fresh_sensors", "targets_taken", "changed_offline",
-	"origin_unknown", "for_auto", "not_accepting", "mode_change_failed", "write_refused", "targets_do_not_fit",
-	"old_state", "another_writer", "state_rebuilt",
+	"origin_unknown", "for_auto", "while_off", "not_accepting", "mode_change_failed", "write_refused",
+	"targets_do_not_fit", "old_state", "another_writer", "state_rebuilt",
 }
 
 engine.DEFAULTS = {
@@ -97,6 +97,7 @@ local function reset(s, now)
 	s.chain = {}
 	-- not persisted
 	s.sy, s.fs, s.db, s.mode, s.rq = false, false, false, nil, nil
+	s.off = false -- the last poll showed off; `mode` also takes a mode Control4 asked for (D40)
 	s.limset, s.lim, s.dl = false, { 0, 0, 0, 0 }, 0
 	s.tg, s.lw, s.dirty = 0, NEG, false
 	s.fails, s.retry, s.undos, s.lu = 0, 0, 0, NEG
@@ -242,6 +243,14 @@ function Engine:gmove(x, a, b)
 		return cf(fof(x) + fof(b) - fof(a))
 	end
 	return x + b - a
+end
+
+-- x on the person's grid: what a person who chose x on the wall meant (D40).
+function Engine:pgrid(x)
+	if self.un == 0 then
+		return cf(fof(x))
+	end
+	return fdiv(2 * x + self.R, 2 * self.R) * self.R
 end
 
 -- The chain [E14] ---------------------------------------------------------------------------------------
@@ -412,6 +421,7 @@ end
 -- poll step 3: what the thermostat holds [E14, E17].
 function Engine:step3(now, mode, heat, cool, flip, rep, lim, delta)
 	local tol, chain = self.tol, self.chain
+	local off = self.off and (self.rq == nil or self.rq == OFF) -- before 3.1 ends the request (D40)
 	local sameheld = abs(heat - self.hh) <= tol and abs(cool - self.hc) <= tol
 	local hm, cm = mode == HEAT or mode == EMHEAT, mode == COOL
 	-- The base: fewest setpoints differing, then the smallest sum, then the mode's own setpoint, then the
@@ -469,7 +479,7 @@ function Engine:step3(now, mode, heat, cool, flip, rep, lim, delta)
 	self.hh, self.hc = heat, cool
 	-- 3.3
 	if abs(dh) > tol or abs(dc) > tol then
-		self:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta)
+		self:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta, off)
 	end
 	-- 3.4: nothing landed
 	if best == 0 then
@@ -490,8 +500,9 @@ function Engine:step3(now, mode, heat, cool, flip, rep, lim, delta)
 	end
 end
 
--- poll step 3.3: a setpoint differs from the base.
-function Engine:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta)
+-- poll step 3.3: a setpoint differs from the base. off: it was changed while the mode was off, or as it was
+-- switched on by someone else.
+function Engine:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta, off)
 	local tol, gs, ts, C = self.tol, self:gstep(), self:tstep(), self.C
 	local mh, mc = abs(dh) > tol, abs(dc) > tol
 	if flip and abs(dh) <= ts and abs(dc) <= ts then
@@ -534,11 +545,12 @@ function Engine:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta)
 		sh = mh and fdiv(abs(dh) + half, ts) or 0
 		sc = mc and fdiv(abs(dc) + half, ts) or 0
 	end
-	if mh then
-		self.uh = self:gmove(self.uh, heat - dh, heat)
-	end
-	if mc then
-		self.uc = self:gmove(self.uc, cool - dc, cool)
+	if off then -- the number on the wall is what the person meant, not a step from an old one (D40)
+		self.uh = sh > 0 and self:pgrid(heat) or self.uh
+		self.uc = sc > 0 and self:pgrid(cool) or self.uc
+	else
+		self.uh = mh and self:gmove(self.uh, heat - dh, heat) or self.uh
+		self.uc = mc and self:gmove(self.uc, cool - dc, cool) or self.uc
 	end
 	self.lm = sh > sc and "heat" or (sc > sh and "cool" or "both")
 	if mode == AUTO and self.uc - self.uh < delta then -- the rule of send step 2, on the poll's delta [E10]
@@ -553,6 +565,9 @@ function Engine:changed(now, mode, heat, cool, dh, dc, flip, rep, lim, delta)
 	add(rep, "manual_change")
 	if mode == AUTO and self.mode ~= AUTO and self.rq ~= AUTO then
 		add(rep, "for_auto")
+	end
+	if off then
+		add(rep, "while_off")
 	end
 	if #self.chain > 0 then
 		self.dirty = true
@@ -619,6 +634,7 @@ function Engine:poll(now, mode, heat, cool, tstat, limits, delta, units, tavg)
 	end
 	self.c4u, self.fs, self.sy = false, false, true
 	self.mode, self.dl, self.limset = mode, delta, true
+	self.off = mode == OFF
 	self.lim = { limits[1], limits[2], limits[3], limits[4] }
 	-- 5. gap
 	local pinned = not self.avg or tavg == nil or (mode == EMHEAT and not self.eheat)

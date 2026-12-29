@@ -564,3 +564,143 @@ describe("dk.engine on the way back up to the targets (D38)", function()
 		assert.has_error(function() engine.new({ recover = "fast" }) end)
 	end)
 end)
+
+describe("dk.engine on a setpoint chosen while the mode is off (D40)", function()
+	local HEAT, OFF, AUTO, EMHEAT = 1, 0, 3, 4
+	local LIM, DELTA = { 1000, 3200, 1200, 3700 }, 200
+	local cf = engine.cf
+
+	-- An engine whose last poll showed `mode`: targets 69 and 77 °F, and 3 °F less on the thermostat (66 and 74).
+	local function at(mode, steps)
+		local e = engine.new({ steps = steps, C = 200 })
+		e:start(0, nil, nil, nil)
+		e:poll(0, mode, cf(69), cf(77), 2000, LIM, DELTA, 0, 2000)
+		e.ap, e.hh, e.hc, e.lw, e.gaps, e.dirty = -170, cf(66), cf(74), -1000, {}, false
+		return e
+	end
+	-- One poll in °F whose readings ask for the offset the engine has.
+	local function poll(e, t, mode, heat, cool)
+		return e:poll(t, mode, cf(heat), cf(cool), 2000, LIM, DELTA, 0, 2170)
+	end
+	local function targets(e)
+		local s = e:shown()
+		return { engine.fof(s.heat), engine.fof(s.cool) }
+	end
+	local function has(rep, name)
+		for _, r in ipairs(rep) do
+			if r == name then return true end
+		end
+		return false
+	end
+
+	it("takes the number when the poll shows heat switched on with it, and sends it with the offset", function()
+		for _, steps in ipairs({ "fine", "whole" }) do
+			for _, mode in ipairs({ HEAT, EMHEAT }) do
+				local e = at(OFF, steps)
+				local send, rep = poll(e, 1000, mode, 69, 74)
+				assert.are.same({ "manual_change", "while_off" }, rep)
+				assert.are.same({ 69, 77 }, targets(e)) -- not 72, and the cool target stays
+				assert.are.equal(cf(69), e:shown().heat)
+				assert.is_true(e:state()[3]) -- override
+				assert.are.equal(-170, e.ap)
+				assert.are.equal(e:rgrid(cf(69) - 170), send.heat)
+				assert.are.equal(e:rgrid(cf(77) - 170), send.cool)
+			end
+		end
+	end)
+
+	it("takes the number while still off, writes nothing, and sends it once switched on", function()
+		local e = at(OFF)
+		assert.is_nil((poll(e, 1000, OFF, 70, 74)))
+		assert.are.same({ 70, 77 }, targets(e))
+		poll(e, 1030, OFF, 71, 74)
+		assert.are.same({ 71, 77 }, targets(e))
+		local send, rep = poll(e, 1060, HEAT, 71, 74)
+		assert.are.same({}, rep) -- switched on, nothing changed
+		assert.are.same({ 71, 77 }, targets(e))
+		assert.are.equal(e:rgrid(cf(71) - 170), send.heat)
+	end)
+
+	it("takes both numbers when both setpoints changed", function()
+		local e = at(OFF)
+		poll(e, 1000, HEAT, 68, 78)
+		assert.are.same({ 68, 78 }, targets(e))
+	end)
+
+	it("leaves a target alone when its setpoint stays inside one shown degree", function()
+		local e = at(OFF)
+		-- cool goes from 23.1 to 23.3, more than `tol`, and the wall shows 74 °F both times
+		e.hc = 2310
+		e:poll(1000, HEAT, cf(69), 2330, 2000, LIM, DELTA, 0, 2170)
+		assert.are.same({ 69, 77 }, targets(e))
+	end)
+
+	it("moves the target by the difference when the thermostat was already on, or is being switched off", function()
+		for _, mode in ipairs({ HEAT, OFF }) do
+			local e = at(HEAT)
+			local _, rep = poll(e, 1000, mode, 67, 74)
+			assert.are.same({ "manual_change" }, rep)
+			assert.are.same({ 70, 77 }, targets(e))
+		end
+	end)
+
+	it("does not take the driver's own write for a choice when Control4 asks for the mode", function()
+		local e = at(OFF)
+		e:user_target(990, cf(70), cf(77), "heat", false, nil)
+		local send = e:mode_changed(1000, HEAT)
+		local _, rep = e:poll(1003, HEAT, send.heat, send.cool, 2000, LIM, DELTA, 0, 2170)
+		assert.are.same({}, rep)
+		assert.are.same({ 70, 77 }, targets(e))
+	end)
+
+	it("counts a press from the driver's write once Control4 asked for the mode, also after a poll still off", function()
+		for _, late in ipairs({ false, true }) do
+			local e = at(OFF)
+			local send = e:mode_changed(1000, HEAT)
+			if late then
+				poll(e, 1003, OFF, 66, 74)
+			end
+			local up = cf(engine.fof(send.heat) + 1)
+			local _, rep = e:poll(1030, HEAT, up, send.cool, 2000, LIM, DELTA, 0, 2170)
+			assert.are.same({ "manual_change" }, rep)
+			assert.are.same({ 70, 77 }, targets(e))
+		end
+	end)
+
+	it("counts a press as a difference while off is asked for and the thermostat still runs", function()
+		local e = at(HEAT)
+		assert.are.equal(OFF, e:mode_changed(1000, OFF).mode)
+		poll(e, 1003, HEAT, 67, 74)
+		assert.are.same({ 70, 77 }, targets(e))
+	end)
+
+	it("keeps the gap of auto between the targets, and labels the change for auto too", function()
+		local e = at(OFF)
+		local _, rep = poll(e, 1000, AUTO, 76, 80)
+		assert.are.same({ "manual_change", "for_auto", "while_off" }, rep)
+		assert.are.same({ 76, 80 }, targets(e))
+		e = at(OFF)
+		poll(e, 1000, AUTO, 75, 74) -- 75 °F against the cool target of 77: closer than 2.0 °C
+		assert.are.same({ 75, 79 }, targets(e))
+	end)
+
+	it("lets a target Control4 set while offline win (E16)", function()
+		local e = at(OFF)
+		e:offline(900)
+		e:user_target(950, cf(70), cf(77), "heat", false, nil)
+		local _, rep = poll(e, 1000, HEAT, 68, 74)
+		assert.is_true(has(rep, "changed_offline"))
+		assert.is_false(has(rep, "while_off"))
+		assert.are.same({ 70, 77 }, targets(e))
+	end)
+
+	it("takes the number on the Celsius grid of a Celsius display", function()
+		local e = engine.new({ R = 50 })
+		e:start(0, nil, nil, nil)
+		e:poll(0, OFF, 2050, 2500, 2000, LIM, DELTA, 1, 2000)
+		e.ap, e.hh, e.hc, e.lw, e.gaps = -150, 1900, 2350, -1000, {}
+		local _, rep = e:poll(1000, HEAT, 2060, 2350, 2000, LIM, DELTA, 1, 2150)
+		assert.is_true(has(rep, "while_off"))
+		assert.are.same({ heat = 2050, cool = 2500 }, e:shown())
+	end)
+end)

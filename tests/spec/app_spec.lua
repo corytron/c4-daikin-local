@@ -379,6 +379,16 @@ describe("dk.app", function()
 		assert.are.equal(1, w.count(E.override_off))
 	end)
 
+	it("says in the log when a setpoint was chosen while the mode was off (#152)", function()
+		local w = running()
+		w.th.mode = 0
+		w.advance(31)
+		w.th.heatSetpoint = 20.6
+		w.advance(31)
+		assert.is_true(w.logged("changed outside Control4 while the mode was off: targets take the thermostat's numbers"))
+		assert.are.equal(1, w.count(E.override_on))
+	end)
+
 	it("clears the override for the schedule even when its targets are in place (#90)", function()
 		local w, core = running()
 		w.th.heatSetpoint = 20.6 -- 69 °F at the wall
