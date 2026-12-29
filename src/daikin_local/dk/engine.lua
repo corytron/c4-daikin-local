@@ -37,7 +37,7 @@ engine.REPORTS = {
 }
 
 engine.DEFAULTS = {
-	C = 200, W = 900, B = 30, P = 600, L = 100, U = 55, G = 60, tol = 5, Fn = 4, R = 50,
+	C = 200, W = 300, B = 30, P = 180, L = 100, U = 55, G = 60, tol = 5, Fn = 4, R = 50,
 	averaging = true, eheat_offset = true, grid = "follow", origin = "both", steps = "fine", recover = "free",
 }
 

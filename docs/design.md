@@ -58,6 +58,7 @@ Real values, the handoff and raw probe captures live in `local/` (gitignored). A
 | D36 | **Navigator's own °F/°C.** The Extras carry a Units choice (Fahrenheit, Celsius) that sets the scale Navigator shows: the main screen, setpoint steps, presets and the Extras rows. The thermostat keeps its own units and is never written for it; Composer's properties stay in the thermostat's units. Until a choice is made Navigator follows the thermostat; the choice survives a reload. A setpoint still lands on the thermostat's grid, so with Navigator in °C and the thermostat in °F, 21.0 °C is written as 70 °F (21.1 °C) and shown as 21.0 °C (#116) | decided (owner, 2026-12-21) |
 | D37 | **A three-hour fan run.** The fan menu has a fourth choice, Clean 3 Hours: the driver sets the fan On and after three hours writes back the fan from before (§6.1). It stands in for the thermostat's One Clean, which the Local API does not offer, and does not carry that name: the API can neither read nor set the fan's speed (#142) | decided (owner, 2026-12-26) |
 | D38 | **Backup heat is no reason to hold the setpoint back.** The owner accepts backup heat whenever the thermostat wants it. So the slower upward step (`U`) is gone; an offset below zero returns to the person's targets in one write; above the targets the general step `L` applies, against a bad sensor reading; and while the mode is off the offset follows the readings unwritten, so the first write after off is right (§4.4 step 6, E5) (#151, #136) | decided (owner, 2026-12-28) |
+| D39 | **The offset follows the rooms at the sensors' own pace.** The starting values are `W` 300 s and `P` 180 s, in place of 900 and 600: ecobee readings arrive at best every 3 minutes. On the house they brought more small reversals of the offset and no short heating runs, no refused write and no error (#136). The clamp `C` still starts at 200 | decided (owner, 2026-12-29) |
 
 ## 1. Gates (D3)
 
@@ -226,9 +227,9 @@ This section is the text the simulation's reference model, its GPU port and the 
 | Name | Start | Meaning |
 |---|---|---|
 | `C` | 200 | offset clamp, ± |
-| `W` | 900 s | smoothing window of the gap |
+| `W` | 300 s | smoothing window of the gap (D39) |
 | `B` | 30 | deadband; the effective deadband is `band = max(B, gstep)` |
-| `P` | 600 s | least time between two offset-driven writes |
+| `P` | 180 s | least time between two offset-driven writes (D39) |
 | `L` | 100 | most that one offset write moves the offset [E5] |
 | `recover` | free | `free`: the rule of D38. `paced`: the rule before it, with `U` = 55 as the most one offset write moves the offset upward in a mode that can heat; kept for the traces of the simulation's model, not a property |
 | `G` | 60 s (P9) | how long after a write a poll may still show the old value |
