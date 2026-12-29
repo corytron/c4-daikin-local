@@ -383,7 +383,7 @@
 				<type>RANGED_INTEGER</type>
 				<minimum>60</minimum>
 				<maximum>3600</maximum>
-				<default>900</default>
+				<default>300</default>
 				<readonly>false</readonly>
 			</property>
 			<property>
@@ -399,7 +399,7 @@
 				<type>RANGED_INTEGER</type>
 				<minimum>60</minimum>
 				<maximum>3600</maximum>
-				<default>600</default>
+				<default>180</default>
 				<readonly>false</readonly>
 			</property>
 			<property>

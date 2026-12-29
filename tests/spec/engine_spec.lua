@@ -87,6 +87,23 @@ describe("dk.engine against the GPU model's traces", function()
 	end
 end)
 
+describe("dk.engine DEFAULTS against driver.xml (design D39)", function()
+	local function xml_default(name)
+		local f = assert(io.open("src/daikin_local/driver.xml"))
+		local xml = f:read("*a")
+		f:close()
+		for prop in xml:match("<properties>(.-)</properties>"):gmatch("<property>(.-)</property>") do
+			if prop:match("<name>(.-)</name>") == name then return tonumber(prop:match("<default>(.-)</default>")) end
+		end
+		error("driver.xml has no property " .. name)
+	end
+
+	it("starts the smoothing window and the write interval at the values the Properties page shows", function()
+		assert.are.equal(engine.DEFAULTS.W, xml_default("Smoothing Window (s)"))
+		assert.are.equal(engine.DEFAULTS.P, xml_default("Offset Write Interval (s)"))
+	end)
+end)
+
 describe("dk.engine set_config", function()
 	it("takes new values and keeps the state, the back-off of E4 included", function()
 		local LIM = { 1000, 3200, 1200, 3700 }
@@ -302,7 +319,7 @@ describe("dk.engine on the fine grid", function()
 		e:start(0, nil, nil, nil)
 		-- 68 °F and 78 °F; the rooms average 0.9 °F under the thermostat's own reading
 		local first = run(e, 0, 1800, 2000, 2560, 2000, 1950)
-		assert.are.same({ t = 600, heat = 2050, cool = 2610 }, first)
+		assert.are.same({ t = 180, heat = 2050, cool = 2610 }, first)
 		assert.are.same({ heat = 2000, cool = 2560 }, e:shown()) -- the person's targets stay whole °F
 
 		local w = engine.new({ steps = "whole" })
@@ -331,7 +348,7 @@ describe("dk.engine on the fine grid", function()
 		e:start(0, nil, nil, nil)
 		-- 86 °F against a heat maximum of 30.2 (86.4 °F), and 90 °F at the cool maximum of 32.2
 		local first = run(e, 0, 1800, 3000, 3220, 3000, 2950)
-		assert.are.same({ t = 600, heat = 3020, cool = 3220 }, first)
+		assert.are.same({ t = 180, heat = 3020, cool = 3220 }, first)
 	end)
 
 	it("keeps the gap between the targets in whole °F", function()
